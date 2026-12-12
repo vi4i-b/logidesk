@@ -96,6 +96,7 @@ function createInitialDb(): MockDatabase {
       full_name: 'Xəyal Hüseynov',
       phone: '+994503334455',
       driver_type: 'EXTERNAL',
+      reliability_tier: 'HIGH',
       truck_plate: '99-JX-450',
       trailer_plate: '99-ZA-120',
       truck_type: 'Refrijerator (20t)',
@@ -110,6 +111,7 @@ function createInitialDb(): MockDatabase {
       full_name: 'Vüsal Quliyev',
       phone: '+994557718899',
       driver_type: 'OWN',
+      reliability_tier: 'HIGH',
       truck_plate: '90-TT-808',
       trailer_plate: '90-ZB-808',
       truck_type: 'Tentli TIR (22t)',
@@ -124,6 +126,7 @@ function createInitialDb(): MockDatabase {
       full_name: 'Namiq Əsədov',
       phone: '+994704125566',
       driver_type: 'EXTERNAL',
+      reliability_tier: 'MEDIUM',
       truck_plate: '77-KM-310',
       trailer_plate: '77-ZC-115',
       truck_type: 'Refrijerator (21t)',
@@ -193,6 +196,7 @@ function createInitialDb(): MockDatabase {
       driver_name: 'Xəyal Hüseynov',
       driver_phone: '+994503334455',
       driver_type: 'EXTERNAL',
+      driver_reliability: 'HIGH',
       truck_plate: '99-JX-450',
       trailer_plate: '99-ZA-120',
       origin: 'Xaçmaz, Azərbaycan',
@@ -222,6 +226,7 @@ function createInitialDb(): MockDatabase {
       driver_name: 'Namiq Əsədov',
       driver_phone: '+994704125566',
       driver_type: 'EXTERNAL',
+      driver_reliability: 'MEDIUM',
       truck_plate: '77-KM-310',
       trailer_plate: '77-ZC-115',
       origin: 'Göyçay, Azərbaycan',
@@ -251,6 +256,7 @@ function createInitialDb(): MockDatabase {
       driver_name: 'Vüsal Quliyev',
       driver_phone: '+994557718899',
       driver_type: 'OWN',
+      driver_reliability: 'HIGH',
       truck_plate: '90-TT-808',
       trailer_plate: '90-ZB-808',
       origin: 'Bakı, Azərbaycan',
@@ -1039,15 +1045,24 @@ export async function mockApiAdapter(config: InternalAxiosRequestConfig): Promis
   if (method === 'GET' && path === '/drivers') {
     const broker = getAuthenticatedBroker(db, config);
     const typeFilter = searchParams.get('type');
+    const reliabilityFilter = searchParams.get('reliability');
     const search = (searchParams.get('search') || '').toLowerCase().trim();
 
     let list = (db.drivers[broker.id] || []).map((d) => ({
       ...d,
+      reliability_tier: d.reliability_tier || 'MEDIUM',
       docs_count: (db.driverDocuments[d.id] || []).length,
     }));
 
     if (typeFilter === 'OWN' || typeFilter === 'EXTERNAL') {
       list = list.filter((d) => d.driver_type === typeFilter);
+    }
+    if (
+      reliabilityFilter === 'HIGH' ||
+      reliabilityFilter === 'MEDIUM' ||
+      reliabilityFilter === 'LOW'
+    ) {
+      list = list.filter((d) => d.reliability_tier === reliabilityFilter);
     }
     if (search) {
       list = list.filter(
@@ -1055,7 +1070,8 @@ export async function mockApiAdapter(config: InternalAxiosRequestConfig): Promis
           d.full_name.toLowerCase().includes(search) ||
           d.truck_plate.toLowerCase().includes(search) ||
           d.trailer_plate.toLowerCase().includes(search) ||
-          d.phone.toLowerCase().includes(search)
+          d.phone.toLowerCase().includes(search) ||
+          (d.notes || '').toLowerCase().includes(search)
       );
     }
 
@@ -1076,6 +1092,10 @@ export async function mockApiAdapter(config: InternalAxiosRequestConfig): Promis
       full_name: body.full_name.trim(),
       phone,
       driver_type: body.driver_type === 'OWN' ? 'OWN' : 'EXTERNAL',
+      reliability_tier:
+        body.reliability_tier === 'HIGH' || body.reliability_tier === 'LOW'
+          ? body.reliability_tier
+          : 'MEDIUM',
       truck_plate: body.truck_plate.trim().toUpperCase(),
       trailer_plate: body.trailer_plate?.trim().toUpperCase() || '—',
       truck_type: body.truck_type?.trim() || 'Refrijerator (20t)',
@@ -1173,6 +1193,9 @@ export async function mockApiAdapter(config: InternalAxiosRequestConfig): Promis
         ...(body.full_name !== undefined ? { full_name: body.full_name.trim() } : {}),
         ...(body.phone !== undefined ? { phone: normalizeAzPhone(body.phone) } : {}),
         ...(body.driver_type !== undefined ? { driver_type: body.driver_type } : {}),
+        ...(body.reliability_tier !== undefined
+          ? { reliability_tier: body.reliability_tier }
+          : {}),
         ...(body.truck_plate !== undefined
           ? { truck_plate: body.truck_plate.trim().toUpperCase() }
           : {}),
@@ -1383,6 +1406,7 @@ export async function mockApiAdapter(config: InternalAxiosRequestConfig): Promis
       driver_name: driver.full_name,
       driver_phone: driver.phone,
       driver_type: driver.driver_type,
+      driver_reliability: driver.reliability_tier || 'MEDIUM',
       truck_plate: driver.truck_plate,
       trailer_plate: driver.trailer_plate,
       origin: body.origin.trim(),
@@ -1528,10 +1552,22 @@ export async function mockApiAdapter(config: InternalAxiosRequestConfig): Promis
     };
     saveDb(db);
 
+    const originShort = trip.origin.split(',')[0].trim();
+    const destShort = trip.destination.split(',')[0].trim();
+    const trackingUrl = `${window.location.origin}/loc/${token}`;
+    const brokerName = broker.company_name || broker.full_name;
+    const message = `Salam! [${originShort} – ${destShort}] yükü üzrə (${brokerName}) hazırda haradasınız? Zəhmət olmasa dayanacaqda bu linkə daxil olub yerinizi bildirin: ${trackingUrl}`;
+    const digits = (trip.driver_phone || '').replace(/\D/g, '');
+
     return ok(config, {
-      whatsapp_sent: true,
+      whatsapp_sent: false,
+      delivery_mode: 'MANUAL_WA_LINK',
+      provider: 'log',
       expires_at: new Date(expiresAt).toISOString(),
       token,
+      tracking_url: trackingUrl,
+      whatsapp_message: message,
+      whatsapp_direct_url: `https://wa.me/${digits}?text=${encodeURIComponent(message)}`,
     });
   }
 
@@ -1593,6 +1629,8 @@ export async function mockApiAdapter(config: InternalAxiosRequestConfig): Promis
       client,
       payments: tripPayments,
       locations,
+      whatsapp_automated: false,
+      whatsapp_provider: 'log',
     };
 
     return ok(config, detail);

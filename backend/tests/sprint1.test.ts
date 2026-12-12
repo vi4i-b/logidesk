@@ -237,6 +237,7 @@ function createInMemoryPrisma() {
       async create({ data, select }: { data: RecordRow; select?: RecordRow }) {
         const row: RecordRow = {
           id: crypto.randomUUID(),
+          reliability_tier: 'MEDIUM',
           passport_no: null,
           license_no: null,
           notes: null,
@@ -670,6 +671,7 @@ describe('LogiDesk Sprint 1 API', () => {
     });
     assert.equal(createExtDriver.statusCode, 201);
     assert.equal(createExtDriver.json().data.docs_count, 0);
+    assert.equal(createExtDriver.json().data.reliability_tier, 'MEDIUM');
     brokerADriverId = createExtDriver.json().data.id;
 
     await app.inject({
@@ -737,15 +739,26 @@ describe('LogiDesk Sprint 1 API', () => {
     });
     assert.equal(crossDelete.statusCode, 404);
 
-    // Broker A updates and creates client without phone
+    // Broker A updates reliability tier + notes and creates client without phone
     const patchDriver = await app.inject({
       method: 'PATCH',
       url: `/api/v1/drivers/${brokerADriverId}`,
       headers: { authorization: `Bearer ${brokerAToken}` },
-      payload: { notes: 'Moskva xətti' },
+      payload: { reliability_tier: 'HIGH', notes: 'Moskva xətti' },
     });
     assert.equal(patchDriver.statusCode, 200);
+    assert.equal(patchDriver.json().data.reliability_tier, 'HIGH');
     assert.equal(patchDriver.json().data.notes, 'Moskva xətti');
+
+    // Filter by reliability=HIGH and search by notes
+    const highDrivers = await app.inject({
+      method: 'GET',
+      url: '/api/v1/drivers?reliability=HIGH&search=Moskva',
+      headers: { authorization: `Bearer ${brokerAToken}` },
+    });
+    assert.equal(highDrivers.statusCode, 200);
+    assert.equal(highDrivers.json().data.length, 1);
+    assert.equal(highDrivers.json().data[0].id, brokerADriverId);
 
     const createClientNoPhone = await app.inject({
       method: 'POST',

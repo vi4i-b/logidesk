@@ -9,6 +9,25 @@ import {
   updateTripStatusSchema,
 } from '../validators/trip.schema';
 
+function extractRequestOrigin(request: FastifyRequest): string | undefined {
+  const originHeader = request.headers.origin;
+  if (typeof originHeader === 'string' && /^https?:\/\/[^/\s]+$/i.test(originHeader.trim())) {
+    return originHeader.trim().replace(/\/+$/, '');
+  }
+  const forwardedProto = String(request.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const forwardedHost = String(request.headers['x-forwarded-host'] || request.headers.host || '')
+    .split(',')[0]
+    .trim();
+  if (forwardedHost) {
+    const proto = forwardedProto === 'http' ? 'http' : 'https';
+    return `${proto}://${forwardedHost}`.replace(/\/+$/, '');
+  }
+  return undefined;
+}
+
 export class TripController {
   constructor(private readonly tripService: TripService) {}
 
@@ -57,7 +76,8 @@ export class TripController {
 
   requestLocation = async (request: FastifyRequest, reply: FastifyReply) => {
     const { id } = tripIdParamsSchema.parse(request.params);
-    const result = await this.tripService.requestLocation(request.user!.id, id);
+    const requestOrigin = extractRequestOrigin(request);
+    const result = await this.tripService.requestLocation(request.user!.id, id, requestOrigin);
     return sendSuccess(reply, result, 200);
   };
 

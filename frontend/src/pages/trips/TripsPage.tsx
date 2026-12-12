@@ -7,10 +7,12 @@ import { extractApiError } from '../../lib/axios';
 import type { CmrStatus, DriverType, TripStatus, TripSummaryItem } from '../../types/api';
 import {
   CMR_SHORT_LABELS,
+  DRIVER_RELIABILITY_META,
   DRIVER_TYPE_LABELS,
   TRIP_STATUS_LABELS,
   formatBakuTimeOnly,
   formatCurrency,
+  getDriverReliability,
 } from '../../utils/formatters';
 import { compressDocumentImage } from '../../utils/imageCompression';
 import { useToast } from '../../context/ToastContext';
@@ -239,6 +241,8 @@ export function TripsPage() {
                 {trips.map((trip: TripSummaryItem) => {
                   const isExternal = trip.driver_type === 'EXTERNAL';
                   const isCmrDone = trip.cmr_status === 'RECEIVED';
+                  const relMeta =
+                    DRIVER_RELIABILITY_META[getDriverReliability(trip.driver_reliability)];
 
                   return (
                     <tr key={trip.id} className="transition-colors hover:bg-slate-50/80">
@@ -268,7 +272,14 @@ export function TripsPage() {
                       </td>
 
                       <td className="table-td">
-                        <div className="whitespace-nowrap font-medium text-ink">{trip.driver_name}</div>
+                        <div className="flex items-center gap-1.5 whitespace-nowrap font-medium text-ink">
+                          <span
+                            title={`Etibarlılıq: ${relMeta.label}`}
+                            aria-label={`Etibarlılıq: ${relMeta.label}`}
+                            className={`h-2 w-2 shrink-0 rounded-full ${relMeta.dotClass}`}
+                          />
+                          <span>{trip.driver_name}</span>
+                        </div>
                         <div className="mt-1 flex items-center gap-1.5 whitespace-nowrap">
                           <span className="plate-tag">{trip.truck_plate}</span>
                           <span
@@ -435,6 +446,8 @@ export function TripsPage() {
           <div className="divide-y divide-border lg:hidden">
             {trips.map((trip) => {
               const isCmrDone = trip.cmr_status === 'RECEIVED';
+              const relMeta =
+                DRIVER_RELIABILITY_META[getDriverReliability(trip.driver_reliability)];
 
               return (
                 <div key={trip.id} className="p-4">
@@ -468,6 +481,13 @@ export function TripsPage() {
 
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
                     <span className="font-medium text-ink">{trip.driver_name}</span>
+                    <span className={`status-pill !px-1.5 !py-0.5 !text-[10px] ${relMeta.pillClass}`}>
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${relMeta.dotClass}`}
+                      />
+                      <span>{relMeta.label}</span>
+                    </span>
                     <span className="plate-tag">{trip.truck_plate}</span>
                     <span>{DRIVER_TYPE_LABELS[trip.driver_type]}</span>
                   </div>

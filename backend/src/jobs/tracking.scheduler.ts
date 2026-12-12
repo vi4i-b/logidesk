@@ -9,6 +9,7 @@ const LOCATION_TOKEN_TTL_MS = 48 * 60 * 60 * 1000;
 export class TrackingScheduler {
   private timer: NodeJS.Timeout | null = null;
   private isRunning = false;
+  private hasLoggedUnconfiguredWarning = false;
   private readonly dispatchedKeys = new Set<string>();
 
   constructor(
@@ -47,6 +48,16 @@ export class TrackingScheduler {
       }
 
       if (!schedules) {
+        return;
+      }
+
+      if (!this.whatsappService.isAutomatedConfigured()) {
+        if (!this.hasLoggedUnconfiguredWarning) {
+          this.hasLoggedUnconfiguredWarning = true;
+          console.warn(
+            `[TrackingScheduler] Avtomatik WhatsApp göndərişi dayandırılıb: WHATSAPP_PROVIDER="${env.WHATSAPP_PROVIDER}" üçün API açarları quraşdırılmayıb (greenapi, waha və ya cloud_api konfiqurasiya edin).`
+          );
+        }
         return;
       }
 
@@ -101,28 +112,34 @@ export class TrackingScheduler {
         const token = generateLocationToken();
         const expiresAt = new Date(now.getTime() + LOCATION_TOKEN_TTL_MS);
 
-        await this.db.locationToken.create({
+        const createdToken = await this.db.locationToken.create({
           data: {
             trip_id: trip.id,
             token,
             expires_at: expiresAt,
             is_used: false,
           },
+          select: { id: true },
         });
-
-        this.dispatchedKeys.add(dedupKey);
 
         const originShort = trip.origin.split(',')[0].trim();
         const destShort = trip.destination.split(',')[0].trim();
         const trackingUrl = `${env.publicAppUrl}/loc/${token}`;
         const brokerName = trip.broker.company_name || trip.broker.full_name;
 
-        await this.whatsappService.sendLocationRequest({
+        const sent = await this.whatsappService.sendLocationRequest({
           phone: trip.driver.phone,
           routeLabel: `${originShort} – ${destShort}`,
           trackingUrl,
           brokerName,
         });
+
+        if (sent) {
+          this.dispatchedKeys.add(dedupKey);
+        } else {
+          // Delete undelivered token so the scheduler can retry within the dispatch window
+          await this.db.locationToken.delete({ where: { id: createdToken.id } }).catch(() => {});
+        }
       }
     } catch (err) {
       console.error('[TrackingScheduler] Tick error:', err);

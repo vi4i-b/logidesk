@@ -66,6 +66,7 @@ export class TripService {
       driver_name: trip.driver.full_name,
       driver_phone: trip.driver.phone,
       driver_type: trip.driver.driver_type,
+      driver_reliability: trip.driver.reliability_tier ?? 'MEDIUM',
       truck_plate: trip.driver.truck_plate,
       trailer_plate: trip.driver.trailer_plate,
       origin: trip.origin,
@@ -152,6 +153,7 @@ export class TripService {
               full_name: true,
               phone: true,
               driver_type: true,
+              reliability_tier: true,
               truck_plate: true,
               trailer_plate: true,
             },
@@ -215,6 +217,7 @@ export class TripService {
           full_name: true,
           phone: true,
           driver_type: true,
+          reliability_tier: true,
           truck_plate: true,
           trailer_plate: true,
         },
@@ -265,6 +268,7 @@ export class TripService {
                   full_name: true,
                   phone: true,
                   driver_type: true,
+                  reliability_tier: true,
                   truck_plate: true,
                   trailer_plate: true,
                 },
@@ -356,6 +360,8 @@ export class TripService {
       client: trip.client,
       payments: trip.payments.map((p) => serializePayment(p, tripMeta)),
       locations: trip.locations.map(serializeTripLocation),
+      whatsapp_automated: this.whatsappService.isAutomatedConfigured(),
+      whatsapp_provider: env.WHATSAPP_PROVIDER,
     };
   }
 
@@ -381,6 +387,7 @@ export class TripService {
             full_name: true,
             phone: true,
             driver_type: true,
+            reliability_tier: true,
             truck_plate: true,
             trailer_plate: true,
           },
@@ -527,7 +534,7 @@ export class TripService {
     };
   }
 
-  async requestLocation(brokerId: string, tripId: string) {
+  async requestLocation(brokerId: string, tripId: string, requestOrigin?: string) {
     const trip = await this.db.trip.findFirst({
       where: { id: tripId, broker_id: brokerId },
       select: {
@@ -575,10 +582,13 @@ export class TripService {
 
     const originShort = trip.origin.split(',')[0].trim();
     const destShort = trip.destination.split(',')[0].trim();
-    const trackingUrl = `${env.publicAppUrl}/loc/${token}`;
+    const baseAppUrl = env.isPublicAppUrlExplicit
+      ? env.publicAppUrl
+      : (requestOrigin || env.publicAppUrl).replace(/\/+$/, '');
+    const trackingUrl = `${baseAppUrl}/loc/${token}`;
     const brokerName = trip.broker.company_name || trip.broker.full_name;
 
-    const sent = await this.whatsappService.sendLocationRequest({
+    const delivery = await this.whatsappService.sendLocationRequestDetailed({
       phone: trip.driver.phone,
       routeLabel: `${originShort} – ${destShort}`,
       trackingUrl,
@@ -586,9 +596,15 @@ export class TripService {
     });
 
     return {
-      whatsapp_sent: sent,
+      whatsapp_sent: delivery.sent,
+      delivery_mode: delivery.delivery_mode,
+      provider: delivery.provider,
       expires_at: expiresAt.toISOString(),
       token,
+      tracking_url: delivery.tracking_url,
+      whatsapp_message: delivery.whatsapp_message,
+      whatsapp_direct_url: delivery.whatsapp_direct_url,
+      ...(delivery.error_reason ? { error_reason: delivery.error_reason } : {}),
     };
   }
 

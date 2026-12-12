@@ -6,9 +6,12 @@ import { tripsService } from '../../services/trips.service';
 import { extractApiError } from '../../lib/axios';
 import type { CreateTripRequest, CurrencyCode, TrackSchedule, TripSummaryItem } from '../../types/api';
 import {
+  DRIVER_RELIABILITY_LABELS,
+  DRIVER_RELIABILITY_META,
   DRIVER_TYPE_LABELS,
   formatCurrency,
   getDaysFromNowIsoDate,
+  getDriverReliability,
 } from '../../utils/formatters';
 
 interface TripCreateModalProps {
@@ -176,14 +179,63 @@ export function TripCreateModal({ onClose, onCreated }: TripCreateModalProps) {
                 required
               >
                 {drivers.length === 0 && <option value="">Əvvəlcə Baza-dan sürücü yaradın</option>}
-                {drivers.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.full_name} — {d.truck_plate} ({DRIVER_TYPE_LABELS[d.driver_type]})
-                  </option>
-                ))}
+                {drivers.map((d) => {
+                  const relLabel = DRIVER_RELIABILITY_LABELS[getDriverReliability(d.reliability_tier)];
+                  return (
+                    <option key={d.id} value={d.id}>
+                      {d.full_name} — {d.truck_plate} ({DRIVER_TYPE_LABELS[d.driver_type]} • {relLabel})
+                    </option>
+                  );
+                })}
               </select>
             </div>
           </div>
+
+          {/* Selected Driver Reliability & Notes Preview */}
+          {selectedDriver && (() => {
+            const relKey = getDriverReliability(selectedDriver.reliability_tier);
+            const relMeta = DRIVER_RELIABILITY_META[relKey];
+            if (relKey !== 'LOW' && !selectedDriver.notes) {
+              return (
+                <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-canvas px-3 py-2 text-xs">
+                  <span className="text-ink-muted">Sürücü statusu:</span>
+                  <span className={`status-pill !px-2 !py-0.5 !text-[11px] ${relMeta.pillClass}`}>
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${relMeta.dotClass}`}
+                    />
+                    <span>{relMeta.label}</span>
+                  </span>
+                  <span className="text-ink-muted">{relMeta.description}</span>
+                </div>
+              );
+            }
+            return (
+              <div
+                className={`rounded-md border px-3 py-2.5 text-xs ${
+                  relKey === 'LOW'
+                    ? 'border-status-danger-border bg-status-danger-bg/60'
+                    : 'border-border bg-canvas'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`status-pill !px-2 !py-0.5 !text-[11px] ${relMeta.pillClass}`}>
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${relMeta.dotClass}`}
+                    />
+                    <span>{relMeta.label}</span>
+                  </span>
+                  <span className="text-ink-secondary">{relMeta.description}</span>
+                </div>
+                {selectedDriver.notes && (
+                  <p className="mt-1.5 leading-relaxed text-ink-secondary">
+                    <span className="font-medium text-ink">Haqqında:</span> {selectedDriver.notes}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Origin & Destination */}
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">

@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FileText,
   Loader2,
+  MessageCircle,
   Send,
   Upload,
   Wallet,
@@ -16,17 +17,21 @@ import { extractApiError } from '../../lib/axios';
 import type { TripStatus } from '../../types/api';
 import {
   CMR_STATUS_LABELS,
+  DRIVER_RELIABILITY_META,
   DRIVER_TYPE_LABELS,
   PAYMENT_DIRECTION_LABELS,
   PAYMENT_METHOD_LABELS,
   TRACK_SCHEDULE_LABELS,
   TRIP_STATUS_LABELS,
+  buildDriverLocationWhatsAppUrl,
   formatBakuDateOnly,
   formatBakuDateTime,
   formatCurrency,
+  getDriverReliability,
 } from '../../utils/formatters';
 import { compressDocumentImage } from '../../utils/imageCompression';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
 
 interface TripDetailDrawerProps {
   tripId: string;
@@ -45,9 +50,15 @@ const ALL_STATUSES: TripStatus[] = [
 export function TripDetailDrawer({ tripId, onClose }: TripDetailDrawerProps) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { broker } = useAuth();
   const cmrFileRef = useRef<HTMLInputElement | null>(null);
+  const pendingWaWindowRef = useRef<Window | null>(null);
   const [isCompressingCmr, setIsCompressingCmr] = useState(false);
   const [cmrPreviewError, setCmrPreviewError] = useState(false);
+  const [waFallbackBanner, setWaFallbackBanner] = useState<{
+    url: string;
+    reason: string;
+  } | null>(null);
 
   const detailQuery = useQuery({
     queryKey: ['trip-detail', tripId],
@@ -56,6 +67,7 @@ export function TripDetailDrawer({ tripId, onClose }: TripDetailDrawerProps) {
 
   useEffect(() => {
     setCmrPreviewError(false);
+    setWaFallbackBanner(null);
   }, [tripId, detailQuery.data?.cmr_url]);
 
   const statusMutation = useMutation({
@@ -82,12 +94,88 @@ export function TripDetailDrawer({ tripId, onClose }: TripDetailDrawerProps) {
 
   const requestLocMutation = useMutation({
     mutationFn: () => tripsService.requestDriverLocation(tripId),
-    onSuccess: () => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['trip-detail', tripId] });
-      notify('Kənar sürücüyə WhatsApp lokasiya sorğusu göndərildi.');
+      const popup = pendingWaWindowRef.current;
+      pendingWaWindowRef.current = null;
+
+      if (data.whatsapp_sent) {
+        if (popup && !popup.closed) {
+          popup.close();
+        }
+        setWaFallbackBanner(null);
+        notify('Kənar sürücüyə WhatsApp lokasiya sorğusu avtomatik göndərildi.');
+        return;
+      }
+
+      // Build guaranteed browser-origin WhatsApp direct URL (never localhost if deployed)
+      const currentTrip = detailQuery.data;
+      const freshToken = data.token || currentTrip?.active_location_token || '';
+      const safeTrackingUrl =
+        data.tracking_url && !/^https?:\/\/(localhost|127\.0\.0\.1)/i.test(data.tracking_url)
+          ? data.tracking_url
+          : freshToken
+            ? `${window.location.origin}/loc/${freshToken}`
+            : window.location.origin;
+
+      const directUrl =
+        currentTrip && freshToken
+          ? buildDriverLocationWhatsAppUrl({
+              phone: currentTrip.driver.phone,
+              origin: currentTrip.origin,
+              destination: currentTrip.destination,
+              trackingUrl: safeTrackingUrl,
+              brokerName: broker?.company_name || broker?.full_name,
+            })
+          : data.whatsapp_direct_url || '';
+
+      const reason =
+        data.delivery_mode === 'API_FAILED'
+          ? data.error_reason ||
+            'Avtomatik WhatsApp API cavab vermədi. Hazır mesajı birbaşa WhatsApp-dan göndərin.'
+          : 'Serverdə avtomatik WhatsApp API açarları qoşulmayıb — hazır mesaj sürücünün WhatsApp çatında açıldı.';
+
+      if (directUrl) {
+        setWaFallbackBanner({ url: directUrl, reason });
+        if (popup && !popup.closed) {
+          popup.location.href = directUrl;
+          notify('Hazır mesaj sürücünün WhatsApp çatında açıldı — Göndər düyməsini basın.', 'info');
+        } else {
+          const opened = window.open(directUrl, '_blank', 'noopener,noreferrer');
+          if (opened) {
+            notify(
+              'Hazır mesaj sürücünün WhatsApp çatında açıldı — Göndər düyməsini basın.',
+              'info'
+            );
+          } else {
+            notify('Yeni lokasiya linki hazırdır — aşağıdakı "WhatsApp-da aç" düyməsinə klikləyin.', 'info');
+          }
+        }
+      } else {
+        if (popup && !popup.closed) popup.close();
+        notify(reason, 'info');
+      }
     },
-    onError: (err) => notify(extractApiError(err).message, 'error'),
+    onError: (err) => {
+      const popup = pendingWaWindowRef.current;
+      pendingWaWindowRef.current = null;
+      if (popup && !popup.closed) {
+        popup.close();
+      }
+      notify(extractApiError(err).message, 'error');
+    },
   });
+
+  function handleRequestWhatsAppLocation() {
+    setWaFallbackBanner(null);
+    // Pre-open window synchronously on user click when automated API is not active so browser popup blocker never blocks wa.me
+    if (trip && !trip.whatsapp_automated) {
+      pendingWaWindowRef.current = window.open('about:blank', '_blank');
+    } else {
+      pendingWaWindowRef.current = null;
+    }
+    requestLocMutation.mutate();
+  }
 
   async function handleCmrSelect(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -184,21 +272,47 @@ export function TripDetailDrawer({ tripId, onClose }: TripDetailDrawerProps) {
 
               {/* Section 1: Route, Driver & Client Summary */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-md border border-border p-3.5 text-xs">
-                  <div className="font-medium text-ink-muted">Sürücü və nəqliyyat</div>
-                  <div className="mt-1 text-sm font-semibold text-ink">{trip.driver.full_name}</div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <span className="plate-tag">{trip.driver.truck_plate}</span>
-                    {trip.driver.trailer_plate && trip.driver.trailer_plate !== '—' && (
-                      <span className="plate-tag text-ink-secondary">
-                        {trip.driver.trailer_plate}
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1.5 text-ink-secondary tabular">
-                    {trip.driver.phone} • {DRIVER_TYPE_LABELS[trip.driver_type]}
-                  </div>
-                </div>
+                {(() => {
+                  const relMeta =
+                    DRIVER_RELIABILITY_META[getDriverReliability(trip.driver.reliability_tier)];
+                  return (
+                    <div className="rounded-md border border-border p-3.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-ink-muted">Sürücü və nəqliyyat</span>
+                        <span
+                          title={relMeta.description}
+                          className={`status-pill !px-2 !py-0.5 !text-[10px] ${relMeta.pillClass}`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${relMeta.dotClass}`}
+                          />
+                          <span>{relMeta.label}</span>
+                        </span>
+                      </div>
+                      <div className="mt-1 text-sm font-semibold text-ink">
+                        {trip.driver.full_name}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="plate-tag">{trip.driver.truck_plate}</span>
+                        {trip.driver.trailer_plate && trip.driver.trailer_plate !== '—' && (
+                          <span className="plate-tag text-ink-secondary">
+                            {trip.driver.trailer_plate}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1.5 text-ink-secondary tabular">
+                        {trip.driver.phone} • {DRIVER_TYPE_LABELS[trip.driver_type]}
+                      </div>
+                      {trip.driver.notes && (
+                        <div className="mt-2 border-t border-border pt-2 leading-relaxed text-ink-secondary">
+                          <span className="font-medium text-ink">Haqqında:</span>{' '}
+                          {trip.driver.notes}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div className="rounded-md border border-border p-3.5 text-xs">
                   <div className="font-medium text-ink-muted">Yük yiyəsi və yük</div>
@@ -349,7 +463,7 @@ export function TripDetailDrawer({ tripId, onClose }: TripDetailDrawerProps) {
                     <button
                       type="button"
                       disabled={requestLocMutation.isPending}
-                      onClick={() => requestLocMutation.mutate()}
+                      onClick={handleRequestWhatsAppLocation}
                       className="btn-accent !min-h-[38px] !px-3 !py-1.5 !text-xs"
                     >
                       {requestLocMutation.isPending ? (
@@ -357,31 +471,81 @@ export function TripDetailDrawer({ tripId, onClose }: TripDetailDrawerProps) {
                       ) : (
                         <Send className="h-3.5 w-3.5" />
                       )}
-                      <span>WhatsApp sorğusu göndər</span>
+                      <span>
+                        {trip.whatsapp_automated
+                          ? 'WhatsApp sorğusu göndər'
+                          : 'WhatsApp ilə göndər'}
+                      </span>
                     </button>
                   )}
                 </div>
 
-                {/* Public Driver Tracking Link Box (for instant sharing or testing /loc/:token) */}
+                {/* WhatsApp Gateway Status Indicator for External Drivers */}
+                {trip.driver_type === 'EXTERNAL' && (
+                  <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-ink-muted">
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        trip.whatsapp_automated ? 'bg-status-success' : 'bg-status-warning'
+                      }`}
+                    />
+                    <span>
+                      {trip.whatsapp_automated
+                        ? 'Avtomatik WhatsApp API aktivdir (düymə və qrafik birbaşa göndərir).'
+                        : 'Avtomatik WhatsApp API qoşulmayıb — düymə hazır mesajla sürücünün WhatsApp çatını birbaşa açır.'}
+                    </span>
+                  </div>
+                )}
+
+                {waFallbackBanner && (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-warning-border bg-status-warning-bg px-3 py-2 text-xs">
+                    <span className="text-status-warning">{waFallbackBanner.reason}</span>
+                    <a
+                      href={waFallbackBanner.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex shrink-0 items-center gap-1 font-semibold text-brand-teal hover:underline"
+                    >
+                      <MessageCircle aria-hidden="true" className="h-3.5 w-3.5" />
+                      <span>WhatsApp-da aç</span>
+                    </a>
+                  </div>
+                )}
+
+                {/* Public Driver Tracking Link Box (1-click WhatsApp, Copy, or Open Screen) */}
                 {trip.driver_type === 'EXTERNAL' && trip.active_location_token && (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-canvas px-3 py-2 text-xs">
                     <span className="truncate font-mono text-ink-secondary">
                       /loc/{trip.active_location_token}
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <a
+                        href={buildDriverLocationWhatsAppUrl({
+                          phone: trip.driver.phone,
+                          origin: trip.origin,
+                          destination: trip.destination,
+                          trackingUrl: `${window.location.origin}/loc/${trip.active_location_token}`,
+                          brokerName: broker?.company_name || broker?.full_name,
+                        })}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-status-success hover:underline"
+                      >
+                        <MessageCircle aria-hidden="true" className="h-3 w-3" /> WhatsApp-da aç
+                      </a>
                       <button
                         type="button"
                         onClick={() => copyTrackingLink(trip.active_location_token!)}
                         className="inline-flex items-center gap-1 font-medium text-ink hover:underline"
                       >
-                        <Copy className="h-3 w-3" /> Kopyala
+                        <Copy aria-hidden="true" className="h-3 w-3" /> Kopyala
                       </button>
                       <Link
                         to={`/loc/${trip.active_location_token}`}
                         target="_blank"
                         className="inline-flex items-center gap-1 font-medium text-brand-teal hover:underline"
                       >
-                        Sürücü ekranı <ExternalLink className="h-3 w-3" />
+                        Sürücü ekranı <ExternalLink aria-hidden="true" className="h-3 w-3" />
                       </Link>
                     </div>
                   </div>

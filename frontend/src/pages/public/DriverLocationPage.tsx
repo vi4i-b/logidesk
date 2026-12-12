@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Loader2, Navigation } from 'lucide-react';
@@ -12,10 +12,37 @@ import type {
 import { BrandLogo } from '../../components/ui/BrandLogo';
 import { formatBakuTimeOnly } from '../../utils/formatters';
 
+function isValidCoordinatePair(lat: number, lng: number): boolean {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+  if (Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6) return false;
+  return true;
+}
+
+function requestSinglePosition(options: PositionOptions): Promise<GeolocationPosition> {
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, reject, options);
+  });
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { code?: number }).code;
+  return code === 1;
+}
+
+function shouldRetryNetworkError(failureCount: number, error: unknown): boolean {
+  if (failureCount >= 2) return false;
+  const status = (error as { response?: { status?: number } })?.response?.status;
+  // Never retry 4xx client/token errors (e.g. 410 expired, 404 invalid, 400 validation)
+  if (status && status >= 400 && status < 500) return false;
+  return true;
+}
+
 export function DriverLocationPage() {
   const { token = '' } = useParams<{ token: string }>();
 
-  const [isLocatingGps, setIsLocatingGps] = useState(false);
+  const [locatingStage, setLocatingStage] = useState<'idle' | 'fast' | 'precise'>('idle');
   const [gpsFallbackNotice, setGpsFallbackNotice] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [showProblemForm, setShowProblemForm] = useState(false);
@@ -23,16 +50,73 @@ export function DriverLocationPage() {
     useState<SubmitDriverLocationResponseData | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  const warmedPositionRef = useRef<{
+    latitude: number;
+    longitude: number;
+    capturedAt: number;
+  } | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Silent geolocation cache warm-up ONLY if permission is already granted (never triggers a prompt)
+  useEffect(() => {
+    if (!navigator.geolocation || !navigator.permissions?.query) return;
+    let active = true;
+
+    navigator.permissions
+      .query({ name: 'geolocation' })
+      .then((status) => {
+        if (!active || status.state !== 'granted') return;
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            if (!active) return;
+            const { latitude, longitude } = pos.coords;
+            if (isValidCoordinatePair(latitude, longitude)) {
+              warmedPositionRef.current = {
+                latitude,
+                longitude,
+                capturedAt: Date.now(),
+              };
+            }
+          },
+          () => {
+            // Silent warm-up errors are ignored
+          },
+          {
+            enableHighAccuracy: false,
+            timeout: 5000,
+            maximumAge: 120_000,
+          }
+        );
+      })
+      .catch(() => {
+        // Permissions API unsupported in this browser — safe to skip
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const infoQuery = useQuery({
     queryKey: ['public-location-info', token],
     queryFn: () => tripsService.getPublicLocationInfo(token),
     enabled: Boolean(token),
-    retry: false,
+    retry: shouldRetryNetworkError,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 4000),
   });
 
   const submitMutation = useMutation({
     mutationFn: (payload: SubmitDriverLocationRequest) =>
       tripsService.submitPublicDriverLocation(token, payload),
+    retry: shouldRetryNetworkError,
+    retryDelay: 1500,
     onSuccess: (data) => {
       setSubmitError(null);
       setSubmittedResult(data);
@@ -42,9 +126,16 @@ export function DriverLocationPage() {
     },
   });
 
-  function handleSendGps() {
+  async function handleSendGps() {
     setSubmitError(null);
     setGpsFallbackNotice(null);
+
+    if (!window.isSecureContext) {
+      setGpsFallbackNotice(
+        'Təhlükəsiz HTTPS bağlantısı olmadığı üçün GPS aktivləşmir. Aşağıdakı hazır düymələrdən birini seçin.'
+      );
+      return;
+    }
 
     if (!navigator.geolocation) {
       setGpsFallbackNotice(
@@ -53,28 +144,100 @@ export function DriverLocationPage() {
       return;
     }
 
-    setIsLocatingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setIsLocatingGps(false);
+    // Use fresh silently pre-warmed position (< 60s old) for instant 1-click response
+    const warmed = warmedPositionRef.current;
+    if (warmed && Date.now() - warmed.capturedAt < 60_000) {
+      warmedPositionRef.current = null;
+      submitMutation.mutate({
+        source: 'GPS',
+        latitude: warmed.latitude,
+        longitude: warmed.longitude,
+      });
+      return;
+    }
+
+    // Pre-check explicit 'denied' permission state to avoid pointless waiting
+    if (navigator.permissions?.query) {
+      try {
+        const perm = await navigator.permissions.query({ name: 'geolocation' });
+        if (perm.state === 'denied') {
+          setGpsFallbackNotice(
+            'Brauzerdə məkan (GPS) icazəsi bloklanıb. İcazəni aktiv edin və ya aşağıdakı hazır düymələrdən birinə toxunun.'
+          );
+          return;
+        }
+      } catch {
+        // Ignore Permissions API errors
+      }
+    }
+
+    // Stage 1: Fast fused/network/cached OS location (resolves in 0.5-2s on 1st click, avoids cold-start GNSS 8s timeout)
+    setLocatingStage('fast');
+    try {
+      const fastPos = await requestSinglePosition({
+        enableHighAccuracy: false,
+        timeout: 8000,
+        maximumAge: 120_000,
+      });
+
+      if (!mountedRef.current) return;
+      const { latitude, longitude } = fastPos.coords;
+      if (isValidCoordinatePair(latitude, longitude)) {
+        setLocatingStage('idle');
         submitMutation.mutate({
           source: 'GPS',
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
+          latitude,
+          longitude,
         });
-      },
-      () => {
-        // Automatic 8-second or permission-denied fallback ("B Planı" — §3.1 Step 4)
-        setIsLocatingGps(false);
-        setGpsFallbackNotice(
-          'GPS koordinatı alına bilmədi. Zəhmət olmasa aşağıdakı hazır düymələrdən birinə toxunun.'
-        );
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 8000,
-        maximumAge: 60000,
+        return;
       }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      if (isPermissionDeniedError(err)) {
+        setLocatingStage('idle');
+        setGpsFallbackNotice(
+          'Məkan (GPS) icazəsi rədd edildi. Zəhmət olmasa aşağıdakı hazır düymələrdən birinə toxunun.'
+        );
+        return;
+      }
+    }
+
+    // Stage 2: Automatic seamless fallback to direct high-accuracy GNSS satellite lock (no 2nd click required!)
+    setLocatingStage('precise');
+    try {
+      const precisePos = await requestSinglePosition({
+        enableHighAccuracy: true,
+        timeout: 10_000,
+        maximumAge: 300_000,
+      });
+
+      if (!mountedRef.current) return;
+      const { latitude, longitude } = precisePos.coords;
+      if (isValidCoordinatePair(latitude, longitude)) {
+        setLocatingStage('idle');
+        submitMutation.mutate({
+          source: 'GPS',
+          latitude,
+          longitude,
+        });
+        return;
+      }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      if (isPermissionDeniedError(err)) {
+        setLocatingStage('idle');
+        setGpsFallbackNotice(
+          'Məkan (GPS) icazəsi rədd edildi. Zəhmət olmasa aşağıdakı hazır düymələrdən birinə toxunun.'
+        );
+        return;
+      }
+    }
+
+    // Both stages unavailable -> guide driver directly to Plan B buttons
+    if (!mountedRef.current) return;
+    setLocatingStage('idle');
+    setGpsFallbackNotice(
+      'GPS siqnalı alına bilmədi. Zəhmət olmasa aşağıdakı hazır düymələrdən birinə toxunun.'
     );
   }
 
@@ -89,6 +252,7 @@ export function DriverLocationPage() {
   }
 
   const info = infoQuery.data;
+  const isLocatingGps = locatingStage !== 'idle';
   const isBusy = isLocatingGps || submitMutation.isPending;
 
   return (
@@ -164,10 +328,20 @@ export function DriverLocationPage() {
                 onClick={handleSendGps}
                 className="mt-4 flex min-h-[60px] w-full items-center justify-center gap-2.5 rounded-md bg-brand-navy px-4 py-3 text-base font-semibold text-white transition-colors hover:bg-brand-navy-hover disabled:opacity-60"
               >
-                {isLocatingGps ? (
+                {locatingStage === 'fast' ? (
                   <>
                     <Loader2 className="h-5 w-5 animate-spin" />
-                    <span>GPS axtarılır (maks. 8 san)...</span>
+                    <span>Məkan təyin edilir...</span>
+                  </>
+                ) : locatingStage === 'precise' ? (
+                  <>
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                    <span>Peyk GPS siqnalı dəqiqləşdirilir...</span>
+                  </>
+                ) : submitMutation.isPending ? (
+                  <>
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                    <span>Məkan maklerə göndərilir...</span>
                   </>
                 ) : (
                   <>

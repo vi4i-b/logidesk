@@ -29,11 +29,15 @@ const envSchema = z
     ENABLE_TRACKING_CRON: z
       .enum(['true', 'false'])
       .default(isTestEnv ? 'false' : 'true'),
-    WHATSAPP_PROVIDER: z.enum(['log', 'greenapi', 'cloud_api']).default('log'),
+    WHATSAPP_PROVIDER: z.enum(['log', 'greenapi', 'cloud_api', 'waha']).default('log'),
     WHATSAPP_CLOUD_TOKEN: z.string().optional(),
     WHATSAPP_CLOUD_PHONE_NUMBER_ID: z.string().optional(),
+    GREEN_API_URL: z.string().optional(),
     GREEN_API_INSTANCE_ID: z.string().optional(),
     GREEN_API_TOKEN: z.string().optional(),
+    WAHA_API_URL: z.string().optional(),
+    WAHA_API_KEY: z.string().optional(),
+    WAHA_SESSION: z.string().default('default'),
     S3_ENDPOINT: z.string().optional(),
     S3_BUCKET: z.string().optional(),
     S3_REGION: z.string().default('auto'),
@@ -78,6 +82,9 @@ if (!parsed.success) {
 export const env = {
   ...parsed.data,
   publicAppUrl: parsed.data.PUBLIC_APP_URL.replace(/\/+$/, ''),
+  isPublicAppUrlExplicit:
+    Boolean(process.env.PUBLIC_APP_URL?.trim()) &&
+    !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(parsed.data.PUBLIC_APP_URL.trim()),
   isS3Configured: Boolean(
     parsed.data.S3_ENDPOINT?.trim() &&
       parsed.data.S3_BUCKET?.trim() &&

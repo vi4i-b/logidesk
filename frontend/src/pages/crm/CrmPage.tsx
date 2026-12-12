@@ -17,12 +17,15 @@ import type {
   CreateClientRequest,
   CreateDriverRequest,
   Driver,
+  DriverReliability,
   DriverType,
 } from '../../types/api';
 import {
+  DRIVER_RELIABILITY_META,
   DRIVER_TYPE_LABELS,
   formatAzPhoneInput,
   formatBakuDateOnly,
+  getDriverReliability,
   isValidAzPhone,
   normalizeAzPhone,
 } from '../../utils/formatters';
@@ -48,6 +51,7 @@ export function CrmPage() {
 
   // Drivers state
   const [driverTypeFilter, setDriverTypeFilter] = useState<DriverType | ''>('');
+  const [driverReliabilityFilter, setDriverReliabilityFilter] = useState<DriverReliability | ''>('');
   const [driverSearch, setDriverSearch] = useState('');
   const [isDriverModalOpen, setIsDriverModalOpen] = useState(false);
   const [editingDriver, setEditingDriver] = useState<Driver | null>(null);
@@ -61,10 +65,11 @@ export function CrmPage() {
   const [clientToDelete, setClientToDelete] = useState<Client | null>(null);
 
   const driversQuery = useQuery({
-    queryKey: ['drivers', driverTypeFilter, driverSearch],
+    queryKey: ['drivers', driverTypeFilter, driverReliabilityFilter, driverSearch],
     queryFn: () =>
       crmService.getDrivers({
         type: driverTypeFilter,
+        reliability: driverReliabilityFilter,
         search: driverSearch.trim() || undefined,
       }),
   });
@@ -176,21 +181,36 @@ export function CrmPage() {
           {/* Unified Toolbar + Table Card */}
           <div className="panel overflow-hidden">
             <div className="table-toolbar">
-              <div className="relative w-full sm:max-w-sm">
+              <div className="relative w-full sm:max-w-xs">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
                 <input
                   type="search"
                   value={driverSearch}
                   onChange={(e) => setDriverSearch(e.target.value)}
-                  placeholder="Ad, maşın nömrəsi və ya telefon..."
+                  placeholder="Ad, nömrə, telefon və ya qeyd..."
                   className="input-field bg-white pl-9"
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="hidden text-xs text-ink-muted tabular sm:inline">
                   {drivers.length} sürücü
                 </span>
+
+                <select
+                  aria-label="Etibarlılıq dərəcəsinə görə filtr"
+                  value={driverReliabilityFilter}
+                  onChange={(e) =>
+                    setDriverReliabilityFilter(e.target.value as DriverReliability | '')
+                  }
+                  className="h-[36px] rounded-md border border-border bg-white px-2.5 text-xs font-medium text-ink focus:border-brand-navy focus:outline-none"
+                >
+                  <option value="">Etibarlılıq: Hamısı</option>
+                  <option value="HIGH">Etibarlı (Yaşıl)</option>
+                  <option value="MEDIUM">Orta (Sarı)</option>
+                  <option value="LOW">Riskli (Qırmızı)</option>
+                </select>
+
                 <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
                   {(
                     [
@@ -213,6 +233,20 @@ export function CrmPage() {
                     </button>
                   ))}
                 </div>
+
+                {(driverSearch || driverTypeFilter || driverReliabilityFilter) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDriverSearch('');
+                      setDriverTypeFilter('');
+                      setDriverReliabilityFilter('');
+                    }}
+                    className="text-xs font-medium text-brand-navy hover:underline"
+                  >
+                    Sıfırla
+                  </button>
+                )}
               </div>
             </div>
 
@@ -230,8 +264,9 @@ export function CrmPage() {
                     <tr>
                       <th className="table-th">Sürücü / Əlaqə</th>
                       <th className="table-th">Dartıcı / Qoşqu</th>
-                      <th className="table-th w-[1%]">Növ</th>
-                      <th className="table-th hidden xl:table-cell">Pasport / Vəsiqə</th>
+                      <th className="table-th w-[1%]">Etibarlılıq / Növ</th>
+                      <th className="table-th hidden lg:table-cell">Haqqında</th>
+                      <th className="table-th hidden 2xl:table-cell">Pasport / Vəsiqə</th>
                       <th className="table-th w-[1%]">Sənədlər</th>
                       <th className="table-th w-[1%] text-right">Əməliyyat</th>
                     </tr>
@@ -240,6 +275,8 @@ export function CrmPage() {
                     {drivers.map((driver) => {
                       const isExternal = driver.driver_type === 'EXTERNAL';
                       const waDigits = driver.phone.replace(/\D/g, '');
+                      const relKey = getDriverReliability(driver.reliability_tier);
+                      const relMeta = DRIVER_RELIABILITY_META[relKey];
 
                       return (
                         <tr key={driver.id} className="transition-colors hover:bg-slate-50/80">
@@ -274,23 +311,38 @@ export function CrmPage() {
                             </div>
                           </td>
                           <td className="table-td w-[1%] whitespace-nowrap">
-                            <span
-                              className={`status-pill !px-2 !py-0.5 ${
-                                isExternal
-                                  ? 'border-teal-200/80 bg-teal-50 text-brand-teal'
-                                  : 'border-border bg-slate-100 text-ink-secondary'
-                              }`}
-                            >
+                            <div className="flex flex-col items-start gap-1">
                               <span
-                                aria-hidden="true"
-                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                  isExternal ? 'bg-brand-teal' : 'bg-slate-500'
+                                title={relMeta.description}
+                                className={`status-pill !px-2 !py-0.5 ${relMeta.pillClass}`}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${relMeta.dotClass}`}
+                                />
+                                <span>{relMeta.label}</span>
+                              </span>
+                              <span
+                                className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  isExternal
+                                    ? 'bg-teal-50 text-brand-teal ring-1 ring-inset ring-teal-200/70'
+                                    : 'bg-slate-100 text-ink-secondary ring-1 ring-inset ring-border'
                                 }`}
-                              />
-                              <span>{isExternal ? 'Kənar' : 'Şəxsi'}</span>
-                            </span>
+                              >
+                                {isExternal ? 'Kənar' : 'Şəxsi'}
+                              </span>
+                            </div>
                           </td>
-                          <td className="table-td hidden whitespace-nowrap text-xs text-ink-secondary tabular xl:table-cell">
+                          <td className="table-td hidden max-w-[230px] text-xs leading-relaxed text-ink-secondary lg:table-cell">
+                            {driver.notes ? (
+                              <p className="line-clamp-2 break-words" title={driver.notes}>
+                                {driver.notes}
+                              </p>
+                            ) : (
+                              <span className="text-ink-muted">—</span>
+                            )}
+                          </td>
+                          <td className="table-td hidden whitespace-nowrap text-xs text-ink-secondary tabular 2xl:table-cell">
                             <div className="font-mono">{driver.passport_no || '—'}</div>
                             <div className="mt-0.5 font-mono text-ink-muted">
                               {driver.license_no || '—'}
@@ -340,6 +392,7 @@ export function CrmPage() {
                 <div className="divide-y divide-border md:hidden">
                   {drivers.map((driver) => {
                     const isExternal = driver.driver_type === 'EXTERNAL';
+                    const relMeta = DRIVER_RELIABILITY_META[getDriverReliability(driver.reliability_tier)];
                     return (
                       <div key={driver.id} className="p-4">
                       <div className="flex items-start justify-between gap-3">
@@ -349,15 +402,24 @@ export function CrmPage() {
                             {driver.phone} • {driver.truck_type}
                           </div>
                         </div>
-                        <span
-                          className={`shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-medium ${
-                            isExternal
-                              ? 'bg-brand-teal-soft text-brand-teal'
-                              : 'bg-brand-navy-soft text-brand-navy'
-                          }`}
-                        >
-                          {DRIVER_TYPE_LABELS[driver.driver_type]}
-                        </span>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <span className={`status-pill !px-2 !py-0.5 !text-[11px] ${relMeta.pillClass}`}>
+                            <span
+                              aria-hidden="true"
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${relMeta.dotClass}`}
+                            />
+                            <span>{relMeta.label}</span>
+                          </span>
+                          <span
+                            className={`whitespace-nowrap rounded px-2 py-0.5 text-[10px] font-medium ${
+                              isExternal
+                                ? 'bg-brand-teal-soft text-brand-teal'
+                                : 'bg-brand-navy-soft text-brand-navy'
+                            }`}
+                          >
+                            {DRIVER_TYPE_LABELS[driver.driver_type]}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -366,6 +428,12 @@ export function CrmPage() {
                           <span className="plate-tag text-ink-secondary">{driver.trailer_plate}</span>
                         )}
                       </div>
+
+                      {driver.notes && (
+                        <p className="mt-2.5 rounded-md border border-border bg-canvas px-2.5 py-2 text-xs leading-relaxed text-ink-secondary">
+                          <span className="font-medium text-ink">Haqqında:</span> {driver.notes}
+                        </p>
+                      )}
 
                       <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-3">
                         <button
@@ -623,6 +691,9 @@ function DriverFormModal({
   onSaved: (isEdit: boolean) => void;
 }) {
   const [driverType, setDriverType] = useState<DriverType>(driver?.driver_type ?? 'EXTERNAL');
+  const [reliabilityTier, setReliabilityTier] = useState<DriverReliability>(
+    getDriverReliability(driver?.reliability_tier)
+  );
   const [fullName, setFullName] = useState(driver?.full_name ?? '');
   const [phone, setPhone] = useState(driver?.phone ? formatAzPhoneInput(driver.phone) : '+994 ');
   const [truckPlate, setTruckPlate] = useState(driver?.truck_plate ?? '');
@@ -667,6 +738,7 @@ function DriverFormModal({
       full_name: fullName.trim(),
       phone: normalizeAzPhone(phone),
       driver_type: driverType,
+      reliability_tier: reliabilityTier,
       truck_plate: truckPlate.trim().toUpperCase(),
       trailer_plate: trailerPlate.trim().toUpperCase() || '—',
       truck_type: truckType,
@@ -728,6 +800,39 @@ function DriverFormModal({
                 <div>Şəxsi sürücü</div>
                 <div className="text-[11px] font-normal opacity-80">Öz GPS sistemi var</div>
               </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="label-field">Etibarlılıq dərəcəsi</label>
+            <div className="grid grid-cols-3 gap-2">
+              {(['HIGH', 'MEDIUM', 'LOW'] as const).map((tier) => {
+                const meta = DRIVER_RELIABILITY_META[tier];
+                const isSelected = reliabilityTier === tier;
+                return (
+                  <button
+                    key={tier}
+                    type="button"
+                    onClick={() => setReliabilityTier(tier)}
+                    className={`min-h-[52px] rounded-md border px-2.5 py-2 text-left text-xs transition ${
+                      isSelected
+                        ? `${meta.activeBtnClass} font-semibold`
+                        : 'border-border bg-surface text-ink-secondary hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className={`h-2 w-2 shrink-0 rounded-full ${meta.dotClass}`}
+                      />
+                      <span>{meta.label}</span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] font-normal leading-snug opacity-80">
+                      {meta.description}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -823,11 +928,15 @@ function DriverFormModal({
           </div>
 
           <div>
-            <label className="label-field">Qeyd (istəyə bağlı)</label>
+            <label htmlFor="driver-about-notes" className="label-field">
+              Haqqında (qeyd və iş xüsusiyyətləri)
+            </label>
             <textarea
-              rows={2}
+              id="driver-about-notes"
+              rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
+              placeholder="Məs: Rusiya marşrutunu yaxşı tanıyır, sənədləri vaxtında göndərir, vaxtında çatır..."
               className="input-field resize-none py-2"
             />
           </div>

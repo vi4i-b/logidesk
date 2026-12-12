@@ -401,6 +401,7 @@ function createFullInMemoryPrisma() {
       async create({ data, select }: any) {
         const row: RecordRow = {
           id: crypto.randomUUID(),
+          reliability_tier: 'MEDIUM',
           passport_no: null,
           license_no: null,
           notes: null,
@@ -905,15 +906,19 @@ describe('LogiDesk MVP Complete API (Sprints 2 & 3)', () => {
         full_name: 'Xəyal Hüseynov',
         phone: '+994503334455',
         driver_type: 'EXTERNAL',
+        reliability_tier: 'HIGH',
         truck_plate: '99-JX-450',
         trailer_plate: '—',
         truck_type: 'Refrijerator (20t)',
         passport_no: 'AA1849201',
         license_no: 'AZ984120',
+        notes: 'Moskva xətti üzrə daimi etibarlı sürücü',
       },
     });
     assert.equal(createExt.statusCode, 201);
     assert.equal(createExt.json().data.trailer_plate, '—');
+    assert.equal(createExt.json().data.reliability_tier, 'HIGH');
+    assert.equal(createExt.json().data.notes, 'Moskva xətti üzrə daimi etibarlı sürücü');
     extDriverId = createExt.json().data.id;
 
     const createOwn = await app.inject({
@@ -1074,6 +1079,23 @@ describe('LogiDesk MVP Complete API (Sprints 2 & 3)', () => {
     });
     assert.equal(ownReqLoc.statusCode, 400);
 
+    // Request location on EXTERNAL trip returns honest delivery_mode + direct wa.me link with deployed origin
+    const extReqLoc = await app.inject({
+      method: 'POST',
+      url: `/api/v1/trips/${extTripId}/request-location`,
+      headers: {
+        authorization: `Bearer ${brokerAToken}`,
+        origin: 'https://app.logidesk.az',
+      },
+    });
+    assert.equal(extReqLoc.statusCode, 200);
+    const reqLocData = extReqLoc.json().data;
+    assert.equal(reqLocData.whatsapp_sent, false);
+    assert.equal(reqLocData.delivery_mode, 'MANUAL_WA_LINK');
+    assert.ok(reqLocData.token);
+    assert.equal(reqLocData.tracking_url, `https://app.logidesk.az/loc/${reqLocData.token}`);
+    assert.ok(reqLocData.whatsapp_direct_url.startsWith('https://wa.me/994503334455?text='));
+
     // Filter with empty strings works cleanly
     const listFiltered = await app.inject({
       method: 'GET',
@@ -1139,6 +1161,19 @@ describe('LogiDesk MVP Complete API (Sprints 2 & 3)', () => {
     assert.equal(info.client_name, undefined);
     assert.equal(info.client_price, undefined);
 
+    // Zero-zero GPS coordinates must be rejected as invalid
+    const zeroGpsRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/loc/${extLocToken}`,
+      payload: {
+        source: 'GPS',
+        latitude: 0,
+        longitude: 0,
+      },
+    });
+    assert.equal(zeroGpsRes.statusCode, 400);
+    assert.equal(zeroGpsRes.json().error.code, 'VALIDATION_ERROR');
+
     const gpsRes = await app.inject({
       method: 'POST',
       url: `/api/v1/loc/${extLocToken}`,
@@ -1184,6 +1219,9 @@ describe('LogiDesk MVP Complete API (Sprints 2 & 3)', () => {
     assert.equal(detailRes.statusCode, 200);
     assert.equal(detailRes.json().data.status, 'CUSTOMS');
     assert.equal(detailRes.json().data.locations.length, 3);
+    assert.equal(detailRes.json().data.driver.reliability_tier, 'HIGH');
+    assert.equal(detailRes.json().data.driver_reliability, 'HIGH');
+    assert.equal(detailRes.json().data.whatsapp_automated, false);
 
     // Unknown token -> 410
     const unknownRes = await app.inject({

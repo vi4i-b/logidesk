@@ -342,7 +342,7 @@ export type PaymentMethod = 'CASH' | 'TRANSFER';
 
 | Metod | Endpoint | Təsvir |
 | :--- | :--- | :--- |
-| `GET` | `/api/v1/drivers` | Sürücülər siyahısı (`?type=OWN\|EXTERNAL&search=...&page=1&limit=20`) |
+| `GET` | `/api/v1/drivers` | Sürücülər siyahısı (`?type=OWN\|EXTERNAL&reliability=HIGH\|MEDIUM\|LOW&search=...&page=1&limit=20`) |
 | `POST` | `/api/v1/drivers` | Yeni sürücü əlavə et |
 | `PATCH` | `/api/v1/drivers/:id` | Sürücü məlumatlarını redaktə et |
 | `DELETE` | `/api/v1/drivers/:id` | Sürücünü sil / arxivlə |
@@ -362,6 +362,7 @@ export type PaymentMethod = 'CASH' | 'TRANSFER';
   "full_name": "Xəyal Hüseynov",
   "phone": "+994503334455",
   "driver_type": "EXTERNAL",
+  "reliability_tier": "HIGH",
   "truck_plate": "99-JX-450",
   "trailer_plate": "99-ZA-120",
   "truck_type": "Refrijerator (20t)",
@@ -370,6 +371,7 @@ export type PaymentMethod = 'CASH' | 'TRANSFER';
   "notes": "Moskva xəttini yaxşı tanıyır"
 }
 ```
+> `reliability_tier` dəyərləri: `'HIGH'` (*Etibarlı — yaşıl*), `'MEDIUM'` (*Orta — sarı, defolt*), `'LOW'` (*Riskli — qırmızı*).
 
 **`GET /api/v1/drivers` — Nümunə Element:**
 ```json
@@ -378,6 +380,7 @@ export type PaymentMethod = 'CASH' | 'TRANSFER';
   "full_name": "Xəyal Hüseynov",
   "phone": "+994503334455",
   "driver_type": "EXTERNAL",
+  "reliability_tier": "HIGH",
   "truck_plate": "99-JX-450",
   "trailer_plate": "99-ZA-120",
   "truck_type": "Refrijerator (20t)",
@@ -641,10 +644,17 @@ export type PaymentMethod = 'CASH' | 'TRANSFER';
   "success": true,
   "data": {
     "whatsapp_sent": true,
-    "expires_at": "2026-12-09T10:00:00Z"
+    "delivery_mode": "API_AUTOMATED",
+    "provider": "greenapi",
+    "expires_at": "2026-12-09T10:00:00Z",
+    "token": "6R6IoS4pTg5a",
+    "tracking_url": "https://app.logidesk.az/loc/6R6IoS4pTg5a",
+    "whatsapp_message": "Salam! [Bakı – Moskva] yükü üzrə ...",
+    "whatsapp_direct_url": "https://wa.me/994503334455?text=..."
   }
 }
 ```
+> Qeyd: Serverdə `WHATSAPP_PROVIDER` (`greenapi` / `waha` / `cloud_api`) quraşdırılmayıbsa, `whatsapp_sent: false` və `delivery_mode: "MANUAL_WA_LINK"` qaytarılır; Frontend `whatsapp_direct_url` vasitəsilə sürücünün WhatsApp çatını hazır mətn və aktiv linklə birbaşa açır.
 
 ### 6.4. `GET /api/v1/trips/:id/locations`
 

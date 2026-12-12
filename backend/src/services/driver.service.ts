@@ -14,6 +14,7 @@ export const DRIVER_SELECT = {
   full_name: true,
   phone: true,
   driver_type: true,
+  reliability_tier: true,
   truck_plate: true,
   trailer_plate: true,
   truck_type: true,
@@ -49,12 +50,13 @@ export class DriverService {
   }
 
   async listDrivers(brokerId: string, query: ListDriversQuery) {
-    const { page, limit, type, search } = query;
+    const { page, limit, type, reliability, search } = query;
     const skip = (page - 1) * limit;
 
     const where: Prisma.DriverWhereInput = {
       broker_id: brokerId,
       ...(type ? { driver_type: type } : {}),
+      ...(reliability ? { reliability_tier: reliability } : {}),
       ...(search
         ? {
             OR: [
@@ -65,6 +67,7 @@ export class DriverService {
               { truck_type: { contains: search, mode: 'insensitive' } },
               { passport_no: { contains: search, mode: 'insensitive' } },
               { license_no: { contains: search, mode: 'insensitive' } },
+              { notes: { contains: search, mode: 'insensitive' } },
             ],
           }
         : {}),
@@ -111,6 +114,7 @@ export class DriverService {
         full_name: input.full_name,
         phone: input.phone,
         driver_type: input.driver_type,
+        reliability_tier: input.reliability_tier ?? 'MEDIUM',
         truck_plate: input.truck_plate,
         trailer_plate: input.trailer_plate,
         truck_type: input.truck_type,
@@ -141,6 +145,9 @@ export class DriverService {
           ...(input.full_name !== undefined ? { full_name: input.full_name } : {}),
           ...(input.phone !== undefined ? { phone: input.phone } : {}),
           ...(input.driver_type !== undefined ? { driver_type: input.driver_type } : {}),
+          ...(input.reliability_tier !== undefined
+            ? { reliability_tier: input.reliability_tier }
+            : {}),
           ...(input.truck_plate !== undefined ? { truck_plate: input.truck_plate } : {}),
           ...(input.trailer_plate !== undefined ? { trailer_plate: input.trailer_plate } : {}),
           ...(input.truck_type !== undefined ? { truck_type: input.truck_type } : {}),

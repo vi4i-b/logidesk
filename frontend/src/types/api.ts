@@ -6,6 +6,8 @@ export type BrokerRole = 'BROKER' | 'ADMIN';
 export type AccountStatus = 'PENDING_APPROVAL' | 'ACTIVE' | 'SUSPENDED';
 export type OtpPurpose = 'PASSWORD_RESET' | 'PHONE_VERIFY';
 export type DriverType = 'OWN' | 'EXTERNAL';
+export type DriverReliability = 'HIGH' | 'MEDIUM' | 'LOW';
+export type WhatsAppDeliveryMode = 'API_AUTOMATED' | 'MANUAL_WA_LINK' | 'API_FAILED';
 export type CurrencyCode = 'USD' | 'AZN';
 
 export type TripStatus =
@@ -139,6 +141,7 @@ export interface Driver {
   full_name: string;
   phone: string;
   driver_type: DriverType;
+  reliability_tier?: DriverReliability;
   truck_plate: string;
   trailer_plate: string;
   truck_type: string;
@@ -153,6 +156,7 @@ export interface CreateDriverRequest {
   full_name: string;
   phone: string;
   driver_type: DriverType;
+  reliability_tier?: DriverReliability;
   truck_plate: string;
   trailer_plate: string;
   truck_type: string;
@@ -213,6 +217,7 @@ export interface TripSummaryItem {
   driver_name: string;
   driver_phone?: string;
   driver_type: DriverType;
+  driver_reliability?: DriverReliability;
   truck_plate: string;
   trailer_plate?: string;
   origin: string;
@@ -256,6 +261,8 @@ export interface TripDetail extends TripSummaryItem {
   client: Client;
   payments: Payment[];
   locations: TripLocation[];
+  whatsapp_automated?: boolean;
+  whatsapp_provider?: string;
 }
 
 export interface CmrUploadResponseData {
@@ -318,8 +325,14 @@ export interface SubmitDriverLocationResponseData {
 
 export interface RequestLocationResponseData {
   whatsapp_sent: boolean;
+  delivery_mode?: WhatsAppDeliveryMode;
+  provider?: string;
   expires_at: string;
   token?: string;
+  tracking_url?: string;
+  whatsapp_message?: string;
+  whatsapp_direct_url?: string;
+  error_reason?: string;
 }
 
 // ----------------------------------------------------------------------------

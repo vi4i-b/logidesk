@@ -9,6 +9,7 @@ import {
 
 export const listDriversQuerySchema = paginationQuerySchema.extend({
   type: emptyToUndefined(z.enum(['OWN', 'EXTERNAL'])),
+  reliability: emptyToUndefined(z.enum(['HIGH', 'MEDIUM', 'LOW'])),
   search: emptyToUndefined(z.string().trim().max(100)),
 });
 
@@ -25,6 +26,7 @@ export const createDriverSchema = z.object({
   full_name: z.string().trim().min(2, 'Sürücü adı minimum 2 simvol olmalıdır.').max(150),
   phone: phoneSchema,
   driver_type: z.enum(['OWN', 'EXTERNAL']),
+  reliability_tier: z.enum(['HIGH', 'MEDIUM', 'LOW']).optional().default('MEDIUM'),
   truck_plate: z.string().trim().min(2, 'Dartıcı nömrəsi tələb olunur.').max(32),
   trailer_plate: z
     .preprocess(
@@ -44,6 +46,7 @@ export const updateDriverSchema = z
     full_name: z.string().trim().min(2, 'Sürücü adı minimum 2 simvol olmalıdır.').max(150).optional(),
     phone: phoneSchema.optional(),
     driver_type: z.enum(['OWN', 'EXTERNAL']).optional(),
+    reliability_tier: z.enum(['HIGH', 'MEDIUM', 'LOW']).optional(),
     truck_plate: z.string().trim().min(2, 'Dartıcı nömrəsi tələb olunur.').max(32).optional(),
     trailer_plate: z
       .preprocess(

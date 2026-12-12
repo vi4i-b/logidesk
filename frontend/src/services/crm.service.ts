@@ -6,6 +6,7 @@ import type {
   CreateDriverRequest,
   Driver,
   DriverDocument,
+  DriverReliability,
   DriverType,
   UpdateClientRequest,
   UpdateDriverRequest,
@@ -13,6 +14,7 @@ import type {
 
 export interface DriversQueryParams {
   type?: DriverType | '';
+  reliability?: DriverReliability | '';
   search?: string;
 }
 

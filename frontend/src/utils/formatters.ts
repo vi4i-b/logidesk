@@ -1,6 +1,7 @@
 import type {
   CmrStatus,
   CurrencyCode,
+  DriverReliability,
   DriverType,
   FallbackStatus,
   PaymentDirection,
@@ -124,6 +125,67 @@ export const DRIVER_TYPE_LABELS: Record<DriverType, string> = {
   OWN: 'Şəxsi sürücü',
   EXTERNAL: 'Kənar sürücü',
 };
+
+export const DRIVER_RELIABILITY_LABELS: Record<DriverReliability, string> = {
+  HIGH: 'Etibarlı',
+  MEDIUM: 'Orta',
+  LOW: 'Riskli',
+};
+
+export const DRIVER_RELIABILITY_META: Record<
+  DriverReliability,
+  {
+    label: string;
+    description: string;
+    pillClass: string;
+    dotClass: string;
+    activeBtnClass: string;
+  }
+> = {
+  HIGH: {
+    label: 'Etibarlı',
+    description: 'Sınanmış, vaxtında təhvil verir',
+    pillClass: 'border-emerald-200/90 bg-emerald-50 text-emerald-800',
+    dotClass: 'bg-emerald-600',
+    activeBtnClass: 'border-emerald-600 bg-emerald-50/90 text-emerald-900',
+  },
+  MEDIUM: {
+    label: 'Orta',
+    description: 'Standart və ya yeni yoxlanış',
+    pillClass: 'border-amber-200/90 bg-amber-50 text-amber-800',
+    dotClass: 'bg-amber-500',
+    activeBtnClass: 'border-amber-500 bg-amber-50/90 text-amber-900',
+  },
+  LOW: {
+    label: 'Riskli',
+    description: 'Gecikmə və ya problem qeydə alınıb',
+    pillClass: 'border-red-200/90 bg-red-50 text-red-800',
+    dotClass: 'bg-red-600',
+    activeBtnClass: 'border-red-600 bg-red-50/90 text-red-900',
+  },
+};
+
+export function getDriverReliability(tier?: DriverReliability | null): DriverReliability {
+  if (tier === 'HIGH' || tier === 'MEDIUM' || tier === 'LOW') {
+    return tier;
+  }
+  return 'MEDIUM';
+}
+
+export function buildDriverLocationWhatsAppUrl(params: {
+  phone: string;
+  origin: string;
+  destination: string;
+  trackingUrl: string;
+  brokerName?: string;
+}): string {
+  const digits = params.phone.replace(/\D/g, '');
+  const originShort = params.origin.split(',')[0].trim();
+  const destShort = params.destination.split(',')[0].trim();
+  const brokerPart = params.brokerName ? ` (${params.brokerName})` : '';
+  const message = `Salam! [${originShort} – ${destShort}] yükü üzrə${brokerPart} hazırda haradasınız? Zəhmət olmasa dayanacaqda bu linkə daxil olub yerinizi bildirin: ${params.trackingUrl}`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
 
 export const TRIP_STATUS_LABELS: Record<TripStatus, string> = {
   LOADING: 'Yükləmədədir',
