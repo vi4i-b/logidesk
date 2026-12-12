@@ -12,4 +12,10 @@ export function registerAdminRoutes(
 
   app.get('/brokers', controller.listBrokers);
   app.patch('/brokers/:id/status', controller.updateBrokerStatus);
+
+  // Built-in WhatsApp QR Connection & Test Controls
+  app.get('/whatsapp/status', controller.getWhatsAppStatus);
+  app.post('/whatsapp/connect', controller.connectWhatsApp);
+  app.post('/whatsapp/disconnect', controller.disconnectWhatsApp);
+  app.post('/whatsapp/test', controller.sendTestWhatsApp);
 }

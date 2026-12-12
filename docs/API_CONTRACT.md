@@ -334,6 +334,12 @@ export type PaymentMethod = 'CASH' | 'TRANSFER';
     ```
   - **Response (`200 OK`):** Yenilənmiş broker obyekti (`approved_at` doldurulmuş halda). `ACTIVE` edildikdə maklerə WhatsApp təsdiq bildirişi göndərilə bilər.
 
+- **Daxili WhatsApp QR Bağlantısı (`ADMIN` only):**
+  - `GET /api/v1/admin/whatsapp/status` — Daxili WhatsApp sessiyasının canlı statusu (`DISCONNECTED` / `CONNECTING` / `QR_READY` / `CONNECTED`), `qr_data_url`, `phone_number` və `automated_ready`.
+  - `POST /api/v1/admin/whatsapp/connect` — Daxili Baileys (PostgreSQL sessiyalı) bağlantısını başladır və QR kod yaradır.
+  - `POST /api/v1/admin/whatsapp/disconnect` — Sessiyanı bağlayır və PostgreSQL auth açarlarını təmizləyir.
+  - `POST /api/v1/admin/whatsapp/test` — `{ "phone": "+994501234567", "message"?: "..." }` — Real test mesajı göndərir.
+
 ---
 
 ## 4. Baza (CRM) — Sürücülər, Sənəd Qalereyası və Yük Yiyələri

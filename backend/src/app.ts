@@ -33,11 +33,16 @@ import { FinanceService } from './services/finance.service';
 import { LocationService } from './services/location.service';
 import { StorageService } from './services/storage.service';
 import { TripService } from './services/trip.service';
+import { BaileysWhatsAppManager } from './services/whatsapp.baileys';
 import { WhatsAppService } from './services/whatsapp.service';
+import { PublicAppUrlStore } from './utils/publicOrigin';
 
 export interface BuildAppOptions {
   prisma?: PrismaClient;
   logger?: boolean;
+  baileysManager?: BaileysWhatsAppManager;
+  whatsappService?: WhatsAppService;
+  publicOriginStore?: PublicAppUrlStore;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -104,10 +109,34 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const authenticate = createAuthMiddleware(db);
 
   const storageService = new StorageService(db);
-  const whatsappService = new WhatsAppService();
+  const baileysManager = options.baileysManager ?? new BaileysWhatsAppManager(db);
+  const whatsappService = options.whatsappService ?? new WhatsAppService(baileysManager);
+  const publicOriginStore = options.publicOriginStore ?? new PublicAppUrlStore(db);
+
+  // Capture live deployed public HTTPS origin so background cron links never fall back to localhost
+  app.addHook('onRequest', async (request) => {
+    const originHeader = request.headers.origin;
+    if (typeof originHeader === 'string' && originHeader.startsWith('http')) {
+      publicOriginStore.recordObservedOrigin(originHeader);
+      return;
+    }
+    const host = String(request.headers['x-forwarded-host'] || request.headers.host || '')
+      .split(',')[0]
+      .trim();
+    const proto = String(request.headers['x-forwarded-proto'] || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (host && (proto === 'https' || proto === 'http')) {
+      publicOriginStore.recordObservedOrigin(`${proto}://${host}`);
+    }
+  });
 
   const authController = new AuthController(new AuthService(db, storageService, whatsappService));
-  const adminController = new AdminController(new AdminService(db, whatsappService));
+  const adminController = new AdminController(
+    new AdminService(db, whatsappService),
+    whatsappService
+  );
   const driverController = new DriverController(new DriverService(db, storageService));
   const clientController = new ClientController(new ClientService(db));
   const tripController = new TripController(new TripService(db, storageService, whatsappService));

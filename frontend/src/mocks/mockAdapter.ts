@@ -1038,6 +1038,74 @@ export async function mockApiAdapter(config: InternalAxiosRequestConfig): Promis
     return ok(config, sanitizeBroker(target));
   }
 
+  if (path === '/admin/whatsapp/status' && method === 'GET') {
+    const admin = getAuthenticatedBroker(db, config);
+    if (admin.role !== 'ADMIN') {
+      fail(config, 403, 'FORBIDDEN', 'Bu bölməyə yalnız Admin giriş edə bilər.');
+    }
+    return ok(config, {
+      state: 'DISCONNECTED',
+      connected: false,
+      phone_number: null,
+      push_name: null,
+      qr_data_url: null,
+      qr_updated_at: null,
+      last_error: null,
+      updated_at: new Date().toISOString(),
+      active_provider: 'log',
+      automated_ready: false,
+      external_provider_configured: false,
+    });
+  }
+
+  if (path === '/admin/whatsapp/connect' && method === 'POST') {
+    const admin = getAuthenticatedBroker(db, config);
+    if (admin.role !== 'ADMIN') {
+      fail(config, 403, 'FORBIDDEN', 'Bu əməliyyat yalnız Admin üçün açıqdır.');
+    }
+    return ok(config, {
+      state: 'DISCONNECTED',
+      connected: false,
+      phone_number: null,
+      push_name: null,
+      qr_data_url: null,
+      qr_updated_at: null,
+      last_error: 'Mock rejimdə real WhatsApp QR generasiyası deaktivdir (canlı backend tələb olunur).',
+      updated_at: new Date().toISOString(),
+      active_provider: 'log',
+      automated_ready: false,
+      external_provider_configured: false,
+    });
+  }
+
+  if (path === '/admin/whatsapp/disconnect' && method === 'POST') {
+    const admin = getAuthenticatedBroker(db, config);
+    if (admin.role !== 'ADMIN') {
+      fail(config, 403, 'FORBIDDEN', 'Bu əməliyyat yalnız Admin üçün açıqdır.');
+    }
+    return ok(config, {
+      state: 'DISCONNECTED',
+      connected: false,
+      phone_number: null,
+      push_name: null,
+      qr_data_url: null,
+      qr_updated_at: null,
+      last_error: null,
+      updated_at: new Date().toISOString(),
+      active_provider: 'log',
+      automated_ready: false,
+      external_provider_configured: false,
+    });
+  }
+
+  if (path === '/admin/whatsapp/test' && method === 'POST') {
+    const admin = getAuthenticatedBroker(db, config);
+    if (admin.role !== 'ADMIN') {
+      fail(config, 403, 'FORBIDDEN', 'Bu əməliyyat yalnız Admin üçün açıqdır.');
+    }
+    fail(config, 400, 'VALIDATION_ERROR', 'Mock rejimdə test WhatsApp mesajı göndərilmir.');
+  }
+
   // ==========================================================================
   // 3. CRM — DRIVERS & DRIVER DOCUMENT GALLERY
   // ==========================================================================

@@ -1,6 +1,8 @@
 import { apiClient } from '../lib/axios';
 import type {
   AccountStatus,
+  AdminWhatsAppStatus,
+  AdminWhatsAppTestResponse,
   ApiSuccessResponse,
   Broker,
   ForgotPasswordRequest,
@@ -77,6 +79,35 @@ export const authService = {
     const res = await apiClient.patch<ApiSuccessResponse<Broker>>(
       `/admin/brokers/${brokerId}/status`,
       { status }
+    );
+    return res.data.data;
+  },
+
+  async getWhatsAppStatus(): Promise<AdminWhatsAppStatus> {
+    const res = await apiClient.get<ApiSuccessResponse<AdminWhatsAppStatus>>(
+      '/admin/whatsapp/status'
+    );
+    return res.data.data;
+  },
+
+  async connectWhatsApp(): Promise<AdminWhatsAppStatus> {
+    const res = await apiClient.post<ApiSuccessResponse<AdminWhatsAppStatus>>(
+      '/admin/whatsapp/connect'
+    );
+    return res.data.data;
+  },
+
+  async disconnectWhatsApp(): Promise<AdminWhatsAppStatus> {
+    const res = await apiClient.post<ApiSuccessResponse<AdminWhatsAppStatus>>(
+      '/admin/whatsapp/disconnect'
+    );
+    return res.data.data;
+  },
+
+  async sendTestWhatsApp(phone: string, message?: string): Promise<AdminWhatsAppTestResponse> {
+    const res = await apiClient.post<ApiSuccessResponse<AdminWhatsAppTestResponse>>(
+      '/admin/whatsapp/test',
+      { phone, message }
     );
     return res.data.data;
   },

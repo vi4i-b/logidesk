@@ -1,4 +1,5 @@
 import { env } from '../config/env';
+import type { BaileysWhatsAppManager, BuiltInWhatsAppStatus } from './whatsapp.baileys';
 
 export interface LocationRequestMessageParams {
   phone: string;
@@ -22,7 +23,14 @@ export interface WhatsAppDeliveryResult {
 interface TextSendResult {
   sent: boolean;
   delivery_mode: WhatsAppDeliveryMode;
+  provider: string;
   error_reason?: string;
+}
+
+export interface AdminWhatsAppStatusPayload extends BuiltInWhatsAppStatus {
+  active_provider: string;
+  automated_ready: boolean;
+  external_provider_configured: boolean;
 }
 
 export function buildLocationRequestMessage(params: LocationRequestMessageParams): string {
@@ -35,7 +43,9 @@ export function buildDirectWhatsAppUrl(phone: string, message: string): string {
 }
 
 export class WhatsAppService {
-  isAutomatedConfigured(): boolean {
+  constructor(private readonly baileysManager?: BaileysWhatsAppManager) {}
+
+  isExternalProviderConfigured(): boolean {
     if (env.WHATSAPP_PROVIDER === 'greenapi') {
       return Boolean(env.GREEN_API_INSTANCE_ID?.trim() && env.GREEN_API_TOKEN?.trim());
     }
@@ -50,23 +60,96 @@ export class WhatsAppService {
     return false;
   }
 
+  isAutomatedConfigured(): boolean {
+    if (this.isExternalProviderConfigured()) {
+      return true;
+    }
+    return Boolean(this.baileysManager?.isConnected());
+  }
+
+  getActiveProviderName(): string {
+    if (this.isExternalProviderConfigured()) {
+      return env.WHATSAPP_PROVIDER;
+    }
+    if (this.baileysManager?.isConnected()) {
+      return 'baileys';
+    }
+    return env.WHATSAPP_PROVIDER;
+  }
+
+  getAdminStatus(): AdminWhatsAppStatusPayload {
+    const builtIn: BuiltInWhatsAppStatus = this.baileysManager
+      ? this.baileysManager.getStatus()
+      : {
+          state: 'DISCONNECTED',
+          connected: false,
+          phone_number: null,
+          push_name: null,
+          qr_data_url: null,
+          qr_updated_at: null,
+          last_error: null,
+          updated_at: new Date().toISOString(),
+        };
+
+    return {
+      ...builtIn,
+      active_provider: this.getActiveProviderName(),
+      automated_ready: this.isAutomatedConfigured(),
+      external_provider_configured: this.isExternalProviderConfigured(),
+    };
+  }
+
+  async connectBuiltIn(): Promise<AdminWhatsAppStatusPayload> {
+    if (this.baileysManager) {
+      await this.baileysManager.connect();
+    }
+    return this.getAdminStatus();
+  }
+
+  async disconnectBuiltIn(): Promise<AdminWhatsAppStatusPayload> {
+    if (this.baileysManager) {
+      await this.baileysManager.disconnect(true);
+    }
+    return this.getAdminStatus();
+  }
+
   private async sendTextDetailed(
     phone: string,
     message: string,
     options?: { allowLogAsSent?: boolean }
   ): Promise<TextSendResult> {
-    if (env.WHATSAPP_PROVIDER === 'log') {
+    // 1. If built-in Baileys WhatsApp session is connected (and no external API provider overrides it), send directly!
+    if (!this.isExternalProviderConfigured() && this.baileysManager?.isConnected()) {
+      const res = await this.baileysManager.sendText(phone, message);
+      if (res.sent) {
+        return {
+          sent: true,
+          delivery_mode: 'API_AUTOMATED',
+          provider: 'baileys',
+        };
+      }
+      return {
+        sent: false,
+        delivery_mode: 'API_FAILED',
+        provider: 'baileys',
+        error_reason: res.error_reason || 'Daxili WhatsApp sessiyası ilə göndəriş alınmadı.',
+      };
+    }
+
+    // 2. Fallback when no external provider and built-in QR session is not connected yet
+    if (env.WHATSAPP_PROVIDER === 'log' || env.WHATSAPP_PROVIDER === 'baileys') {
       if (env.NODE_ENV !== 'test') {
-        console.info(`[LogiDesk WhatsApp:log] To ${phone}: ${message}`);
+        console.info(`[LogiDesk WhatsApp:${env.WHATSAPP_PROVIDER}] To ${phone}: ${message}`);
       }
       if (options?.allowLogAsSent) {
-        return { sent: true, delivery_mode: 'API_AUTOMATED' };
+        return { sent: true, delivery_mode: 'API_AUTOMATED', provider: env.WHATSAPP_PROVIDER };
       }
       return {
         sent: false,
         delivery_mode: 'MANUAL_WA_LINK',
+        provider: env.WHATSAPP_PROVIDER,
         error_reason:
-          'Serverdə avtomatik WhatsApp API (Green-API / WAHA / Cloud API) qoşulmayıb.',
+          'Avtomatik WhatsApp qoşulmayıb — Admin paneldən QR kodu skan edin və ya hazır WhatsApp linki ilə göndərin.',
       };
     }
 
@@ -75,6 +158,7 @@ export class WhatsAppService {
       return {
         sent: false,
         delivery_mode: 'API_FAILED',
+        provider: env.WHATSAPP_PROVIDER,
         error_reason: 'Sürücünün telefon nömrəsi düzgün formatda deyil.',
       };
     }
@@ -91,6 +175,7 @@ export class WhatsAppService {
           return {
             sent: false,
             delivery_mode: 'MANUAL_WA_LINK',
+            provider: 'greenapi',
             error_reason: 'GREEN_API_INSTANCE_ID və ya GREEN_API_TOKEN təyin edilməyib.',
           };
         }
@@ -116,10 +201,11 @@ export class WhatsAppService {
           return {
             sent: false,
             delivery_mode: 'API_FAILED',
+            provider: 'greenapi',
             error_reason: `Green-API xətası (HTTP ${res.status}).`,
           };
         }
-        return { sent: true, delivery_mode: 'API_AUTOMATED' };
+        return { sent: true, delivery_mode: 'API_AUTOMATED', provider: 'greenapi' };
       }
 
       if (env.WHATSAPP_PROVIDER === 'waha') {
@@ -129,6 +215,7 @@ export class WhatsAppService {
           return {
             sent: false,
             delivery_mode: 'MANUAL_WA_LINK',
+            provider: 'waha',
             error_reason: 'WAHA_API_URL təyin edilməyib.',
           };
         }
@@ -152,10 +239,11 @@ export class WhatsAppService {
           return {
             sent: false,
             delivery_mode: 'API_FAILED',
+            provider: 'waha',
             error_reason: `WAHA API xətası (HTTP ${res.status}).`,
           };
         }
-        return { sent: true, delivery_mode: 'API_AUTOMATED' };
+        return { sent: true, delivery_mode: 'API_AUTOMATED', provider: 'waha' };
       }
 
       if (env.WHATSAPP_PROVIDER === 'cloud_api') {
@@ -166,6 +254,7 @@ export class WhatsAppService {
           return {
             sent: false,
             delivery_mode: 'MANUAL_WA_LINK',
+            provider: 'cloud_api',
             error_reason: 'WHATSAPP_CLOUD_TOKEN və ya WHATSAPP_CLOUD_PHONE_NUMBER_ID təyin edilməyib.',
           };
         }
@@ -192,15 +281,17 @@ export class WhatsAppService {
           return {
             sent: false,
             delivery_mode: 'API_FAILED',
+            provider: 'cloud_api',
             error_reason: `WhatsApp Cloud API xətası (HTTP ${res.status}).`,
           };
         }
-        return { sent: true, delivery_mode: 'API_AUTOMATED' };
+        return { sent: true, delivery_mode: 'API_AUTOMATED', provider: 'cloud_api' };
       }
 
       return {
         sent: false,
         delivery_mode: 'MANUAL_WA_LINK',
+        provider: env.WHATSAPP_PROVIDER,
         error_reason: 'WhatsApp provayderi aktiv deyil.',
       };
     } catch (err) {
@@ -208,6 +299,7 @@ export class WhatsAppService {
       return {
         sent: false,
         delivery_mode: 'API_FAILED',
+        provider: env.WHATSAPP_PROVIDER,
         error_reason: 'WhatsApp serveri ilə əlaqə alınmadı.',
       };
     } finally {
@@ -231,7 +323,7 @@ export class WhatsAppService {
     return {
       sent: result.sent,
       delivery_mode: result.delivery_mode,
-      provider: env.WHATSAPP_PROVIDER,
+      provider: result.provider,
       tracking_url: params.trackingUrl,
       whatsapp_message: message,
       whatsapp_direct_url: directUrl,
@@ -248,5 +340,12 @@ export class WhatsAppService {
     const message = `Salam, ${fullName}! LogiDesk hesabınız təsdiqləndi və aktivləşdirildi. Sistemə daxil ola bilərsiniz: ${env.publicAppUrl}`;
     const res = await this.sendTextDetailed(phone, message, { allowLogAsSent: true });
     return res.sent;
+  }
+
+  async sendTestMessage(phone: string, customMessage?: string): Promise<TextSendResult> {
+    const message =
+      customMessage?.trim() ||
+      'LogiDesk test mesajı: Avtomatik WhatsApp bağlantısı uğurla aktivləşdirildi!';
+    return this.sendTextDetailed(phone, message, { allowLogAsSent: false });
   }
 }

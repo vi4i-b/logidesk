@@ -132,6 +132,28 @@ export interface StampUploadResponseData {
   stamp_image_url: string;
 }
 
+export type BuiltInWhatsAppState = 'DISCONNECTED' | 'CONNECTING' | 'QR_READY' | 'CONNECTED';
+
+export interface AdminWhatsAppStatus {
+  state: BuiltInWhatsAppState;
+  connected: boolean;
+  phone_number: string | null;
+  push_name: string | null;
+  qr_data_url: string | null;
+  qr_updated_at: string | null;
+  last_error: string | null;
+  updated_at: string;
+  active_provider: string;
+  automated_ready: boolean;
+  external_provider_configured: boolean;
+}
+
+export interface AdminWhatsAppTestResponse {
+  sent: boolean;
+  provider: string;
+  phone: string;
+}
+
 // ----------------------------------------------------------------------------
 // CRM — Drivers, Document Gallery & Clients
 // ----------------------------------------------------------------------------

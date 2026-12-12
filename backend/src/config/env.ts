@@ -29,7 +29,7 @@ const envSchema = z
     ENABLE_TRACKING_CRON: z
       .enum(['true', 'false'])
       .default(isTestEnv ? 'false' : 'true'),
-    WHATSAPP_PROVIDER: z.enum(['log', 'greenapi', 'cloud_api', 'waha']).default('log'),
+    WHATSAPP_PROVIDER: z.enum(['log', 'baileys', 'greenapi', 'cloud_api', 'waha']).default('log'),
     WHATSAPP_CLOUD_TOKEN: z.string().optional(),
     WHATSAPP_CLOUD_PHONE_NUMBER_ID: z.string().optional(),
     GREEN_API_URL: z.string().optional(),

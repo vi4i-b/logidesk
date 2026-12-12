@@ -3,6 +3,7 @@ import { env } from '../config/env';
 import { WhatsAppService } from '../services/whatsapp.service';
 import { generateLocationToken } from '../utils/crypto';
 import { getBakuClock } from '../utils/date';
+import { PublicAppUrlStore } from '../utils/publicOrigin';
 
 const LOCATION_TOKEN_TTL_MS = 48 * 60 * 60 * 1000;
 
@@ -14,7 +15,8 @@ export class TrackingScheduler {
 
   constructor(
     private readonly db: PrismaClient,
-    private readonly whatsappService = new WhatsAppService()
+    private readonly whatsappService = new WhatsAppService(),
+    private readonly publicOriginStore?: PublicAppUrlStore
   ) {}
 
   start(): void {
@@ -124,7 +126,10 @@ export class TrackingScheduler {
 
         const originShort = trip.origin.split(',')[0].trim();
         const destShort = trip.destination.split(',')[0].trim();
-        const trackingUrl = `${env.publicAppUrl}/loc/${token}`;
+        const baseUrl = this.publicOriginStore
+          ? await this.publicOriginStore.resolve()
+          : env.publicAppUrl;
+        const trackingUrl = `${baseUrl}/loc/${token}`;
         const brokerName = trip.broker.company_name || trip.broker.full_name;
 
         const sent = await this.whatsappService.sendLocationRequest({

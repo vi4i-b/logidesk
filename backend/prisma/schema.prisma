@@ -294,3 +294,14 @@ model StoredFile {
 
   @@map("stored_files")
 }
+
+model WhatsAppSessionEntry {
+  session_id String   @db.VarChar(64)
+  key        String   @db.VarChar(255)
+  value      String   @db.Text
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@id([session_id, key])
+  @@index([session_id])
+  @@map("whatsapp_session_entries")
+}

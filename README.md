@@ -109,7 +109,7 @@ npm test
   - `CORS_ORIGIN=https://<ваш-публичный-домен-фронтенда>`
   - `PUBLIC_APP_URL=https://<ваш-публичный-домен-фронтенда>`
   - `ENABLE_TRACKING_CRON=true` *(авто-рассылка ссылок внешним sürücülər в `10:00`/`18:00` по Баку)*
-  - `WHATSAPP_PROVIDER=log` *(или `greenapi` / `waha` / `cloud_api` с соответствующими токенами: `GREEN_API_URL`, `GREEN_API_INSTANCE_ID`, `GREEN_API_TOKEN` или `WAHA_API_URL` / `WHATSAPP_CLOUD_*`; при `log` UI автоматически открывает прямой чат `wa.me` с готовым текстом и ссылкой)*
+  - `WHATSAPP_PROVIDER=log` *(по умолчанию работает встроенное подключение WhatsApp через QR-код прямо в Админ-панели с хранением сессии в PostgreSQL — дополнительных контейнеров не требуется; также поддерживаются внешние шлюзы `greenapi` / `waha` / `cloud_api`)*
   - `RUN_SEED_ON_BOOT=true` *(только для первого запуска, чтобы создать админов `Cəlil` и `Məhəmməd Qiyasov`; после первого деплоя установите `false`)*
   - `SEED_ADMIN_MAHAMMAD_PHONE`, `SEED_ADMIN_MAHAMMAD_PASSWORD`, `SEED_ADMIN_JALIL_PHONE`, `SEED_ADMIN_JALIL_PASSWORD` *(задайте надёжные production-пароли перед первым seed)*
   - `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` *(опционально: Cloudflare R2 / Supabase Storage)*

@@ -1329,4 +1329,45 @@ describe('LogiDesk MVP Complete API (Sprints 2 & 3)', () => {
     assert.equal(ownerDel.statusCode, 200);
     assert.equal(ownerDel.json().data.deleted, true);
   });
+
+  it('WhatsAppService sends automatically via connected built-in Baileys manager', async () => {
+    const { WhatsAppService } = await import('../src/services/whatsapp.service');
+    const sentMessages: Array<{ phone: string; message: string }> = [];
+
+    const fakeConnectedBaileys: any = {
+      isConnected: () => true,
+      getStatus: () => ({
+        state: 'CONNECTED',
+        connected: true,
+        phone_number: '+994501112233',
+        push_name: 'LogiDesk Dispatch',
+        qr_data_url: null,
+        qr_updated_at: null,
+        last_error: null,
+        updated_at: new Date().toISOString(),
+      }),
+      sendText: async (phone: string, message: string) => {
+        sentMessages.push({ phone, message });
+        return { sent: true };
+      },
+    };
+
+    const waService = new WhatsAppService(fakeConnectedBaileys);
+    assert.equal(waService.isAutomatedConfigured(), true);
+    assert.equal(waService.getActiveProviderName(), 'baileys');
+
+    const res = await waService.sendLocationRequestDetailed({
+      phone: '+994706414441',
+      routeLabel: 'Sumqayıt – Maxaçqala',
+      trackingUrl: 'https://p01--frontend--d6bpdkzmk8h.code.run/loc/test1234',
+      brokerName: 'LogiDesk Core Team',
+    });
+
+    assert.equal(res.sent, true);
+    assert.equal(res.delivery_mode, 'API_AUTOMATED');
+    assert.equal(res.provider, 'baileys');
+    assert.equal(sentMessages.length, 1);
+    assert.equal(sentMessages[0].phone, '+994706414441');
+    assert.match(sentMessages[0].message, /Sumqayıt – Maxaçqala/);
+  });
 });

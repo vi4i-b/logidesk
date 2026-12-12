@@ -482,7 +482,7 @@ export function TripDetailDrawer({ tripId, onClose }: TripDetailDrawerProps) {
 
                 {/* WhatsApp Gateway Status Indicator for External Drivers */}
                 {trip.driver_type === 'EXTERNAL' && (
-                  <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-ink-muted">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
                     <span
                       aria-hidden="true"
                       className={`h-1.5 w-1.5 shrink-0 rounded-full ${
@@ -491,9 +491,18 @@ export function TripDetailDrawer({ tripId, onClose }: TripDetailDrawerProps) {
                     />
                     <span>
                       {trip.whatsapp_automated
-                        ? 'Avtomatik WhatsApp API aktivdir (düymə və qrafik birbaşa göndərir).'
-                        : 'Avtomatik WhatsApp API qoşulmayıb — düymə hazır mesajla sürücünün WhatsApp çatını birbaşa açır.'}
+                        ? 'Avtomatik WhatsApp aktivdir (düymə və 10:00 / 18:00 qrafiki birbaşa göndərir).'
+                        : 'Avtomatik WhatsApp qoşulmayıb — düymə hazır mesajla sürücünün WhatsApp çatını açır.'}
                     </span>
+                    {!trip.whatsapp_automated && broker?.role === 'ADMIN' && (
+                      <Link
+                        to="/admin/brokers"
+                        onClick={onClose}
+                        className="font-semibold text-brand-teal hover:underline"
+                      >
+                        QR ilə qoş →
+                      </Link>
+                    )}
                   </div>
                 )}
 

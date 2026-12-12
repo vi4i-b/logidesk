@@ -2,11 +2,22 @@ import { env } from './config/env';
 import { prisma } from './config/prisma';
 import { buildApp } from './app';
 import { TrackingScheduler } from './jobs/tracking.scheduler';
+import { BaileysWhatsAppManager } from './services/whatsapp.baileys';
 import { WhatsAppService } from './services/whatsapp.service';
+import { PublicAppUrlStore } from './utils/publicOrigin';
 
 async function start() {
-  const app = await buildApp({ prisma });
-  const scheduler = new TrackingScheduler(prisma);
+  const baileysManager = new BaileysWhatsAppManager(prisma);
+  const whatsappService = new WhatsAppService(baileysManager);
+  const publicOriginStore = new PublicAppUrlStore(prisma);
+
+  const app = await buildApp({
+    prisma,
+    baileysManager,
+    whatsappService,
+    publicOriginStore,
+  });
+  const scheduler = new TrackingScheduler(prisma, whatsappService, publicOriginStore);
   let isShuttingDown = false;
 
   const shutdown = async (signal: NodeJS.Signals) => {
@@ -23,6 +34,7 @@ async function start() {
     forceTimer.unref();
 
     try {
+      await baileysManager.shutdown();
       await app.close();
       await prisma.$disconnect();
       clearTimeout(forceTimer);
@@ -41,22 +53,30 @@ async function start() {
     await prisma.$connect();
     await prisma.$queryRaw`SELECT 1`;
     await app.listen({ host: env.HOST, port: env.PORT });
+
+    // Resume saved PostgreSQL WhatsApp QR session automatically if no external API overrides it
+    if (!whatsappService.isExternalProviderConfigured()) {
+      void baileysManager.autoResumeIfSessionExists().catch((err) => {
+        app.log.warn({ err }, 'Failed to auto-resume saved WhatsApp session on boot');
+      });
+    }
+
     if (env.ENABLE_TRACKING_CRON === 'true') {
       scheduler.start();
-      const waService = new WhatsAppService();
-      if (waService.isAutomatedConfigured()) {
+      if (whatsappService.isExternalProviderConfigured()) {
         app.log.info(
           `Automated external-driver tracking scheduler started (WhatsApp provider: ${env.WHATSAPP_PROVIDER})`
         );
       } else {
-        app.log.warn(
-          `Tracking scheduler started, but WHATSAPP_PROVIDER="${env.WHATSAPP_PROVIDER}" has no automated API credentials configured. Manual wa.me direct links remain available; configure greenapi, waha, or cloud_api for automatic background delivery.`
+        app.log.info(
+          'Automated external-driver tracking scheduler started (built-in PostgreSQL WhatsApp QR mode ready in Admin Panel)'
         );
       }
     }
     app.log.info(`LogiDesk backend listening on http://${env.HOST}:${env.PORT}`);
   } catch (err) {
     scheduler.stop();
+    await baileysManager.shutdown().catch(() => {});
     app.log.error({ err }, 'Failed to start server');
     await prisma.$disconnect();
     process.exit(1);

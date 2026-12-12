@@ -1,11 +1,26 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Loader2, Search, ShieldCheck } from 'lucide-react';
+import {
+  Check,
+  Loader2,
+  PowerOff,
+  QrCode,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldCheck,
+  Smartphone,
+} from 'lucide-react';
 import { authService } from '../../services/auth.service';
 import { useAuth } from '../../context/AuthContext';
 import { extractApiError } from '../../lib/axios';
 import type { AccountStatus, Broker } from '../../types/api';
-import { formatBakuDateTime } from '../../utils/formatters';
+import {
+  formatAzPhoneInput,
+  formatBakuDateTime,
+  isValidAzPhone,
+  normalizeAzPhone,
+} from '../../utils/formatters';
 import { useToast } from '../../context/ToastContext';
 
 const STATUS_META: Record<
@@ -77,11 +92,14 @@ export function AdminBrokersPage() {
     <div className="space-y-5">
       {/* Compact Page Header */}
       <div className="flex flex-col gap-1">
-        <h1 className="page-title">Hesab Təsdiqi və İstifadəçilər</h1>
+        <h1 className="page-title">Hesab Təsdiqi və Sistem İdarəetməsi</h1>
         <p className="page-subtitle">
-          Pilot qeydiyyat müraciətlərinin təsdiqlənməsi və makler hesablarının aktivlik nəzarəti
+          Avtomatik WhatsApp bağlantısı, pilot qeydiyyat müraciətləri və makler hesablarına nəzarət
         </p>
       </div>
+
+      {/* Built-in WhatsApp QR Connection & Live Test Panel */}
+      <WhatsAppConnectionPanel />
 
       {/* Unified Card: Filter Toolbar + Adaptive Non-Overlapping Table */}
       <div className="panel overflow-hidden">
@@ -350,6 +368,288 @@ export function AdminBrokersPage() {
             <p className="mt-1 text-xs text-ink-muted">
               Seçilmiş status və ya axtarış sorğusu üzrə hesab mövcud deyil.
             </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// Built-in WhatsApp QR Connection Panel (Admin Only)
+// ============================================================================
+
+function WhatsAppConnectionPanel() {
+  const queryClient = useQueryClient();
+  const { notify } = useToast();
+  const [testPhone, setTestPhone] = useState('+994 ');
+  const prevConnectedRef = useRef<boolean>(false);
+
+  const waQuery = useQuery({
+    queryKey: ['admin-whatsapp-status'],
+    queryFn: () => authService.getWhatsAppStatus(),
+    refetchInterval: (query) => {
+      const st = query.state.data?.state;
+      if (st === 'CONNECTING' || st === 'QR_READY') {
+        return 2500;
+      }
+      return 15_000;
+    },
+  });
+
+  useEffect(() => {
+    const isNowConnected = Boolean(waQuery.data?.automated_ready);
+    if (isNowConnected && !prevConnectedRef.current && waQuery.data?.state === 'CONNECTED') {
+      notify(
+        `WhatsApp uğurla qoşuldu${waQuery.data.phone_number ? ` (${waQuery.data.phone_number})` : ''}. Avtomatik göndəriş aktivdir.`
+      );
+      queryClient.invalidateQueries({ queryKey: ['trip-detail'] });
+    }
+    prevConnectedRef.current = isNowConnected;
+  }, [waQuery.data?.automated_ready, waQuery.data?.state, waQuery.data?.phone_number, notify, queryClient]);
+
+  const connectMutation = useMutation({
+    mutationFn: () => authService.connectWhatsApp(),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['admin-whatsapp-status'], data);
+      if (data.state === 'QR_READY') {
+        notify('QR kod hazırdır — WhatsApp tətbiqindən "Bağlı cihazlar" ilə oxudun.', 'info');
+      } else if (data.connected) {
+        notify('WhatsApp artıq qoşuludur.');
+      }
+    },
+    onError: (err) => notify(extractApiError(err).message, 'error'),
+  });
+
+  const disconnectMutation = useMutation({
+    mutationFn: () => authService.disconnectWhatsApp(),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['admin-whatsapp-status'], data);
+      queryClient.invalidateQueries({ queryKey: ['trip-detail'] });
+      notify('WhatsApp bağlantısı kəsildi və sessiya təmizləndi.', 'info');
+    },
+    onError: (err) => notify(extractApiError(err).message, 'error'),
+  });
+
+  const testMutation = useMutation({
+    mutationFn: (phone: string) => authService.sendTestWhatsApp(phone),
+    onSuccess: (res) => {
+      notify(`Test mesajı ${res.phone} nömrəsinə avtomatik göndərildi.`);
+    },
+    onError: (err) => notify(extractApiError(err).message, 'error'),
+  });
+
+  function handleTestSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!isValidAzPhone(testPhone)) {
+      notify('Düzgün +994 WhatsApp nömrəsi daxil edin.', 'error');
+      return;
+    }
+    testMutation.mutate(normalizeAzPhone(testPhone));
+  }
+
+  const wa = waQuery.data;
+  const isReady = Boolean(wa?.automated_ready);
+  const isBusy = connectMutation.isPending || disconnectMutation.isPending;
+
+  return (
+    <div className="panel overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-slate-50/70 px-5 py-3.5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-brand-teal-soft text-brand-teal">
+            <Smartphone aria-hidden="true" className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-ink">Avtomatik WhatsApp Bağlantısı</h2>
+            <p className="text-xs text-ink-muted">
+              1 kliklə və 10:00 / 18:00 qrafiki ilə sürücülərə avtomatik lokasiya sorğusu göndərişi
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {waQuery.isLoading ? (
+            <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+              <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+              Yoxlanılır...
+            </span>
+          ) : isReady ? (
+            <span className="status-pill border-emerald-200/90 bg-emerald-50 text-emerald-800">
+              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
+              <span>
+                Qoşuludur{wa?.phone_number ? ` • ${wa.phone_number}` : ''}
+              </span>
+            </span>
+          ) : wa?.state === 'QR_READY' ? (
+            <span className="status-pill border-amber-200/90 bg-amber-50 text-amber-800">
+              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+              <span>QR skan gözlənilir</span>
+            </span>
+          ) : wa?.state === 'CONNECTING' ? (
+            <span className="status-pill border-border bg-slate-100 text-ink-secondary">
+              <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" />
+              <span>Bağlanır...</span>
+            </span>
+          ) : (
+            <span className="status-pill border-border bg-slate-100 text-ink-secondary">
+              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-slate-400" />
+              <span>Qoşulmayıb</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="p-5">
+        {wa?.last_error && !isReady && (
+          <div className="mb-4 rounded-md border border-status-warning-border bg-status-warning-bg px-3.5 py-2.5 text-xs text-status-warning">
+            {wa.last_error}
+          </div>
+        )}
+
+        {isReady ? (
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+            <div className="space-y-1 text-xs">
+              <div className="font-medium text-ink">
+                {wa?.external_provider_configured
+                  ? `Xarici WhatsApp API (${wa.active_provider}) aktivdir`
+                  : `Daxili WhatsApp sessiyası aktivdir${wa?.push_name ? ` (${wa.push_name})` : ''}`}
+              </div>
+              <p className="text-ink-secondary">
+                Reyslər bölməsindəki <strong>WhatsApp sorğusu göndər</strong> düyməsi və saat 10:00 /
+                18:00 avtomatik cədvəli artıq birbaşa sürücülərin nömrəsinə mesaj göndərir.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <form onSubmit={handleTestSubmit} className="flex items-end gap-2">
+                <div>
+                  <label htmlFor="wa-test-phone" className="label-field">
+                    Test mesajı göndər
+                  </label>
+                  <input
+                    id="wa-test-phone"
+                    type="tel"
+                    inputMode="tel"
+                    value={testPhone}
+                    onChange={(e) => setTestPhone(formatAzPhoneInput(e.target.value))}
+                    placeholder="+994 50 123 45 67"
+                    className="input-field !h-[38px] w-44 tabular"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={testMutation.isPending}
+                  className="btn-accent !h-[38px] !px-3 !text-xs"
+                >
+                  {testMutation.isPending ? (
+                    <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send aria-hidden="true" className="h-3.5 w-3.5" />
+                  )}
+                  <span>Test göndər</span>
+                </button>
+              </form>
+
+              {!wa?.external_provider_configured && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => disconnectMutation.mutate()}
+                  className="btn-ghost-danger !h-[38px] !px-3"
+                >
+                  {disconnectMutation.isPending ? (
+                    <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <PowerOff aria-hidden="true" className="h-3.5 w-3.5" />
+                  )}
+                  <span>Bağlantını kəs</span>
+                </button>
+              )}
+            </div>
+          </div>
+        ) : wa?.state === 'QR_READY' && wa.qr_data_url ? (
+          <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-start">
+            <div className="shrink-0 rounded-lg border border-border bg-white p-2.5 shadow-xs">
+              <img
+                src={wa.qr_data_url}
+                alt="LogiDesk WhatsApp QR kodu"
+                className="h-52 w-52 object-contain"
+              />
+            </div>
+            <div className="flex-1 space-y-3 text-xs">
+              <div className="text-sm font-semibold text-ink">
+                Telefonunuzla QR kodu oxudun
+              </div>
+              <ol className="list-decimal space-y-1.5 pl-4 leading-relaxed text-ink-secondary">
+                <li>İş WhatsApp nömrənizin olduğu telefonda <strong>WhatsApp</strong> tətbiqini açın.</li>
+                <li>
+                  <strong>Ayarlar → Bağlı cihazlar (Linked Devices) → Cihaz bağla</strong> seçin.
+                </li>
+                <li>Kameranı bu QR koda yönəldin — təsdiqlənən kimi ekran avtomatik yenilənəcək.</li>
+              </ol>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-ink-muted">
+                  <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin text-brand-teal" />
+                  Skan gözlənilir...
+                </span>
+                <button
+                  type="button"
+                  onClick={() => waQuery.refetch()}
+                  className="btn-secondary !h-[34px] !px-2.5 !text-xs"
+                >
+                  <RefreshCw aria-hidden="true" className="h-3 w-3" />
+                  <span>Yenilə</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => disconnectMutation.mutate()}
+                  className="btn-ghost-danger !h-[34px] !px-2.5"
+                >
+                  Ləğv et
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : wa?.state === 'CONNECTING' ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <div className="flex items-center gap-2.5 text-xs text-ink-secondary">
+              <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-brand-navy" />
+              <span>WhatsApp Web bağlantısı açılır və QR kod hazırlanır (bir neçə saniyə)...</span>
+            </div>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => disconnectMutation.mutate()}
+              className="btn-secondary !h-[34px] !px-2.5 !text-xs"
+            >
+              Dayandır
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1 text-xs">
+              <div className="font-medium text-ink">
+                Əlavə servisə ehtiyac olmadan LogiDesk içindən birbaşa qoşun
+              </div>
+              <p className="leading-relaxed text-ink-secondary">
+                <strong>QR kod yarat</strong> düyməsini basıb iş WhatsApp nömrənizi skan edin.
+                Sessiya PostgreSQL bazasında saxlanılır və server yenilənəndə də aktiv qalır.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => connectMutation.mutate()}
+              className="btn-accent shrink-0"
+            >
+              {connectMutation.isPending ? (
+                <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+              ) : (
+                <QrCode aria-hidden="true" className="h-4 w-4" />
+              )}
+              <span>QR kod yarat</span>
+            </button>
           </div>
         )}
       </div>

@@ -361,7 +361,7 @@ export class TripService {
       payments: trip.payments.map((p) => serializePayment(p, tripMeta)),
       locations: trip.locations.map(serializeTripLocation),
       whatsapp_automated: this.whatsappService.isAutomatedConfigured(),
-      whatsapp_provider: env.WHATSAPP_PROVIDER,
+      whatsapp_provider: this.whatsappService.getActiveProviderName(),
     };
   }
 

@@ -833,4 +833,32 @@ describe('LogiDesk Sprint 1 API', () => {
     assert.equal(blockedMe.statusCode, 403);
     assert.equal(blockedMe.json().error.code, 'ACCOUNT_SUSPENDED');
   });
+
+  it('Admin WhatsApp status/test endpoints enforce ADMIN role and report disconnected state cleanly', async () => {
+    const adminStatus = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/whatsapp/status',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(adminStatus.statusCode, 200);
+    assert.equal(adminStatus.json().data.state, 'DISCONNECTED');
+    assert.equal(adminStatus.json().data.automated_ready, false);
+
+    // Non-admin broker is forbidden
+    const brokerForbidden = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/whatsapp/status',
+      headers: { authorization: `Bearer ${brokerBToken}` },
+    });
+    assert.equal(brokerForbidden.statusCode, 403);
+
+    // Test message fails cleanly with 400 when not connected
+    const testFail = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/whatsapp/test',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { phone: '+994501234567' },
+    });
+    assert.equal(testFail.statusCode, 400);
+  });
 });
