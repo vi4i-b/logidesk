@@ -139,6 +139,19 @@ export function extractApiError(err: unknown): { code: string; message: string }
         message: apiErr.message,
       };
     }
+    if (err.code === 'ECONNABORTED') {
+      return {
+        code: 'TIMEOUT',
+        message: 'Sorğunun cavab vaxtı bitdi. Zəhmət olmasa bir neçə saniyə sonra yenidən yoxlayın.',
+      };
+    }
+    const status = err.response?.status;
+    if (status === 502 || status === 503 || status === 504) {
+      return {
+        code: `HTTP_${status}`,
+        message: `Server müvəqqəti cavab vermir (HTTP ${status}). Bir neçə saniyə sonra yenidən cəhd edin.`,
+      };
+    }
   }
   return {
     code: 'UNKNOWN_ERROR',

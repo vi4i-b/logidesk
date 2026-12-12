@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import pino from 'pino';
 import QRCode from 'qrcode';
 
@@ -60,7 +60,7 @@ function extractPhoneFromJid(jid?: string | null): string | null {
 
 export class BaileysWhatsAppManager {
   private readonly sessionId: string;
-  private readonly logger = pino({ level: 'silent' });
+  private readonly logger = pino({ level: process.env.NODE_ENV === 'test' ? 'silent' : 'warn' });
 
   private sock: any = null;
   private state: BuiltInWhatsAppState = 'DISCONNECTED';
@@ -76,6 +76,7 @@ export class BaileysWhatsAppManager {
   private reconnectTimer: NodeJS.Timeout | null = null;
   private reconnectAttempts = 0;
   private qrAttempts = 0;
+  private credsSaveChain: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly db: PrismaClient,
@@ -141,28 +142,64 @@ export class BaileysWhatsAppManager {
     }
   }
 
-  private async createPrismaAuthState(baileys: BaileysModule) {
-    const { BufferJSON, initAuthCreds, proto, makeCacheableSignalKeyStore } = baileys;
+  private async bulkUpsertEntries(entries: Array<{ key: string; value: string }>): Promise<void> {
+    if (!entries.length || !this.db.whatsAppSessionEntry) return;
 
-    const writeData = async (key: string, data: any): Promise<void> => {
-      if (!this.db.whatsAppSessionEntry) return;
-      const serialized = JSON.stringify(data, BufferJSON.replacer);
+    // Deduplicate by key (last write wins) so PostgreSQL ON CONFLICT never hits duplicate keys in one statement
+    const dedupMap = new Map<string, string>();
+    for (const entry of entries) {
+      dedupMap.set(entry.key, entry.value);
+    }
+    const uniqueEntries = Array.from(dedupMap.entries()).map(([key, value]) => ({ key, value }));
+
+    // Use a single parameterized bulk UPSERT per chunk (1 DB connection instead of N concurrent pool queries!)
+    if (typeof this.db.$executeRaw === 'function') {
+      const CHUNK_SIZE = 50;
+      for (let i = 0; i < uniqueEntries.length; i += CHUNK_SIZE) {
+        const chunk = uniqueEntries.slice(i, i + CHUNK_SIZE);
+        const rowsSql = chunk.map(
+          (row) => Prisma.sql`(${this.sessionId}, ${row.key}, ${row.value}, NOW())`
+        );
+        await this.db.$executeRaw(
+          Prisma.sql`
+            INSERT INTO "whatsapp_session_entries" ("session_id", "key", "value", "updated_at")
+            VALUES ${Prisma.join(rowsSql)}
+            ON CONFLICT ("session_id", "key")
+            DO UPDATE SET "value" = EXCLUDED."value", "updated_at" = NOW()
+          `
+        );
+      }
+      return;
+    }
+
+    // Fallback for in-memory mock DB in unit tests
+    for (const entry of uniqueEntries) {
       await this.db.whatsAppSessionEntry.upsert({
         where: {
           session_id_key: {
             session_id: this.sessionId,
-            key,
+            key: entry.key,
           },
         },
         create: {
           session_id: this.sessionId,
-          key,
-          value: serialized,
+          key: entry.key,
+          value: entry.value,
         },
         update: {
-          value: serialized,
+          value: entry.value,
         },
       });
+    }
+  }
+
+  private async createPrismaAuthState(baileys: BaileysModule) {
+    const { BufferJSON, initAuthCreds, proto, makeCacheableSignalKeyStore } = baileys;
+
+    const writeCreds = async (data: any): Promise<void> => {
+      if (!this.db.whatsAppSessionEntry) return;
+      const serialized = JSON.stringify(data, BufferJSON.replacer);
+      await this.bulkUpsertEntries([{ key: 'creds', value: serialized }]);
     };
 
     const readData = async (key: string): Promise<any | null> => {
@@ -178,18 +215,6 @@ export class BaileysWhatsAppManager {
       });
       if (!record) return null;
       return JSON.parse(record.value, BufferJSON.reviver);
-    };
-
-    const removeData = async (key: string): Promise<void> => {
-      if (!this.db.whatsAppSessionEntry) return;
-      await this.db.whatsAppSessionEntry
-        .deleteMany({
-          where: {
-            session_id: this.sessionId,
-            key,
-          },
-        })
-        .catch(() => {});
     };
 
     const creds = (await readData('creds')) || initAuthCreds();
@@ -212,30 +237,55 @@ export class BaileysWhatsAppManager {
           for (const id of ids) {
             const raw = byKey.get(`${type}-${id}`);
             if (!raw) {
-              result[id] = null;
+              // Omit absent keys per Baileys v7 SignalKeyStore contract (do not assign null)
               continue;
             }
             let parsed = JSON.parse(raw, BufferJSON.reviver);
             if (type === 'app-state-sync-key' && parsed && proto?.Message?.AppStateSyncKeyData) {
               parsed = proto.Message.AppStateSyncKeyData.fromObject(parsed);
             }
-            result[id] = parsed;
+            if (parsed !== null && parsed !== undefined) {
+              result[id] = parsed;
+            }
           }
         }
         return result;
       },
       set: async (data: Record<string, Record<string, any>>) => {
-        const tasks: Promise<void>[] = [];
+        if (!this.db.whatsAppSessionEntry) return;
+
+        const upserts: Array<{ key: string; value: string }> = [];
+        const keysToDelete: string[] = [];
+
         for (const category of Object.keys(data)) {
           const bucket = data[category];
           if (!bucket) continue;
           for (const id of Object.keys(bucket)) {
             const val = bucket[id];
             const compositeKey = `${category}-${id}`;
-            tasks.push(val ? writeData(compositeKey, val) : removeData(compositeKey));
+            if (val !== null && val !== undefined) {
+              upserts.push({
+                key: compositeKey,
+                value: JSON.stringify(val, BufferJSON.replacer),
+              });
+            } else {
+              keysToDelete.push(compositeKey);
+            }
           }
         }
-        await Promise.all(tasks);
+
+        if (upserts.length > 0) {
+          await this.bulkUpsertEntries(upserts);
+        }
+
+        if (keysToDelete.length > 0) {
+          await this.db.whatsAppSessionEntry.deleteMany({
+            where: {
+              session_id: this.sessionId,
+              key: { in: keysToDelete },
+            },
+          });
+        }
       },
     };
 
@@ -245,7 +295,12 @@ export class BaileysWhatsAppManager {
         keys: makeCacheableSignalKeyStore(baseKeys, this.logger),
       },
       saveCreds: async () => {
-        await writeData('creds', creds);
+        // Serialize creds writes to prevent row-lock contention on burst creds.update events
+        const next = this.credsSaveChain
+          .catch(() => {})
+          .then(() => writeCreds(creds));
+        this.credsSaveChain = next;
+        await next;
       },
     };
   }
@@ -282,7 +337,6 @@ export class BaileysWhatsAppManager {
 
     try {
       await this.openSocket();
-      // Give WhatsApp Web up to 4.5s to emit the first QR code or open an existing session
       const deadline = Date.now() + 4500;
       while (
         Date.now() < deadline &&
@@ -308,7 +362,6 @@ export class BaileysWhatsAppManager {
   private async openSocket(): Promise<void> {
     if (this.isShuttingDown) return;
 
-    // Close any stale socket before opening a fresh one
     if (this.sock) {
       try {
         this.sock.ev?.removeAllListeners?.();
@@ -348,8 +401,12 @@ export class BaileysWhatsAppManager {
       syncFullHistory: false,
       generateHighQualityLinkPreview: false,
       connectTimeoutMs: 25_000,
-      defaultQueryTimeoutMs: 20_000,
+      defaultQueryTimeoutMs: 18_000,
       keepAliveIntervalMs: 25_000,
+      transactionOpts: {
+        maxCommitRetries: 3,
+        delayBetweenTriesMs: 500,
+      },
     });
 
     this.sock = socket;
@@ -361,7 +418,9 @@ export class BaileysWhatsAppManager {
     });
 
     socket.ev.on('connection.update', (update: any) => {
-      void this.handleConnectionUpdate(socket, update, baileys);
+      void this.handleConnectionUpdate(socket, update, baileys).catch((err: unknown) => {
+        console.error('[WhatsApp:Baileys] connection.update error:', err);
+      });
     });
   }
 
@@ -370,7 +429,6 @@ export class BaileysWhatsAppManager {
     update: { connection?: string; lastDisconnect?: any; qr?: string },
     baileys: BaileysModule
   ): Promise<void> {
-    // Ignore stale events from a replaced socket
     if (this.sock !== socket || this.isShuttingDown) return;
 
     if (update.qr) {
@@ -432,7 +490,6 @@ export class BaileysWhatsAppManager {
         return;
       }
 
-      // 515 (restartRequired) happens immediately after first QR scan — reconnect right away!
       const isRestartRequired = statusCode === DisconnectReason.restartRequired || statusCode === 515;
       if (isRestartRequired) {
         this.state = 'CONNECTING';
@@ -459,7 +516,7 @@ export class BaileysWhatsAppManager {
 
       this.state = 'DISCONNECTED';
       this.lastError = hasSession
-        ? 'WhatsApp bağlantısı kəsildi. Yenidən qoşulmaq üçün "Qoşul" düyməsini basın.'
+        ? 'WhatsApp bağlantısı kəsildi. Yenidən qoşulmaq üçün "QR kod yarat" düyməsini basın.'
         : 'QR kodun vaxtı bitdi. Yenidən QR kod yaratmaq üçün düyməyə klikləyin.';
       this.touch();
     }
@@ -517,9 +574,6 @@ export class BaileysWhatsAppManager {
     return this.getStatus();
   }
 
-  /**
-   * Graceful shutdown on container SIGTERM/SIGINT (preserves PostgreSQL auth session).
-   */
   async shutdown(): Promise<void> {
     this.isShuttingDown = true;
     await this.disconnect(false);
@@ -537,48 +591,36 @@ export class BaileysWhatsAppManager {
     if (digits.length < 10) {
       return {
         sent: false,
-        error_reason: 'Sürücünün telefon nömrəsi düzgün formatda deyil.',
+        error_reason: 'Telefon nömrəsi düzgün formatda deyil.',
       };
     }
 
-    let targetJid = `${digits}@s.whatsapp.net`;
+    const targetJid = `${digits}@s.whatsapp.net`;
+    let timeoutHandle: NodeJS.Timeout | null = null;
 
     try {
-      if (typeof this.sock.onWhatsApp === 'function') {
-        const lookup = await Promise.race([
-          this.sock.onWhatsApp(digits),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
-        ]);
-        if (Array.isArray(lookup) && lookup.length > 0) {
-          const match = lookup[0];
-          if (match && match.exists === false) {
-            return {
-              sent: false,
-              error_reason: `${phone} nömrəsi WhatsApp-da qeydiyyatdan keçməyib.`,
-            };
-          }
-          if (match?.jid) {
-            targetJid = match.jid;
-          }
-        }
-      }
+      const sendPromise = this.sock.sendMessage(targetJid, { text: message });
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(
+          () => reject(new Error('WhatsApp göndəriş vaxtı bitdi (timeout). Zəhmət olmasa yenidən cəhd edin.')),
+          20_000
+        );
+      });
 
-      await Promise.race([
-        this.sock.sendMessage(targetJid, { text: message }),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('WhatsApp göndəriş vaxtı bitdi (timeout).')), 12_000)
-        ),
-      ]);
-
+      await Promise.race([sendPromise, timeoutPromise]);
       return { sent: true };
     } catch (err) {
       const reason =
         err instanceof Error ? err.message : 'WhatsApp mesajı göndərilərkən xəta baş verdi.';
-      console.warn('[WhatsApp:Baileys] sendText error:', err);
+      console.error('[WhatsApp:Baileys] sendText error:', err);
       return {
         sent: false,
         error_reason: reason,
       };
+    } finally {
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
     }
   }
 }

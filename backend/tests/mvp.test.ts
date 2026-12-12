@@ -1369,5 +1369,27 @@ describe('LogiDesk MVP Complete API (Sprints 2 & 3)', () => {
     assert.equal(sentMessages.length, 1);
     assert.equal(sentMessages[0].phone, '+994706414441');
     assert.match(sentMessages[0].message, /Sumqayıt – Maxaçqala/);
+
+    // Verify BaileysWhatsAppManager bulk PostgreSQL upsert generates valid parameterized SQL
+    const { BaileysWhatsAppManager } = await import('../src/services/whatsapp.baileys');
+    const executedSql: Array<{ sql: string; values: unknown[] }> = [];
+    const fakeBulkDb: any = {
+      whatsAppSessionEntry: {},
+      $executeRaw: async (sqlObj: { sql: string; values: unknown[] }) => {
+        executedSql.push({ sql: sqlObj.sql, values: sqlObj.values });
+        return 2;
+      },
+    };
+    const mgr = new BaileysWhatsAppManager(fakeBulkDb);
+    await (mgr as any).bulkUpsertEntries([
+      { key: 'pre-key-1', value: '{"a":1}' },
+      { key: 'pre-key-2', value: '{"b":2}' },
+      { key: 'pre-key-1', value: '{"a":3}' }, // duplicate key deduped
+    ]);
+    assert.equal(executedSql.length, 1);
+    assert.match(executedSql[0].sql, /INSERT INTO "whatsapp_session_entries"/);
+    assert.match(executedSql[0].sql, /ON CONFLICT \("session_id", "key"\)/);
+    assert.equal(executedSql[0].values.length, 6);
+    assert.equal(executedSql[0].values[2], '{"a":3}');
   });
 });

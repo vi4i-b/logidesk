@@ -92,14 +92,18 @@ export const authService = {
 
   async connectWhatsApp(): Promise<AdminWhatsAppStatus> {
     const res = await apiClient.post<ApiSuccessResponse<AdminWhatsAppStatus>>(
-      '/admin/whatsapp/connect'
+      '/admin/whatsapp/connect',
+      undefined,
+      { timeout: 30_000 }
     );
     return res.data.data;
   },
 
   async disconnectWhatsApp(): Promise<AdminWhatsAppStatus> {
     const res = await apiClient.post<ApiSuccessResponse<AdminWhatsAppStatus>>(
-      '/admin/whatsapp/disconnect'
+      '/admin/whatsapp/disconnect',
+      undefined,
+      { timeout: 20_000 }
     );
     return res.data.data;
   },
@@ -107,7 +111,8 @@ export const authService = {
   async sendTestWhatsApp(phone: string, message?: string): Promise<AdminWhatsAppTestResponse> {
     const res = await apiClient.post<ApiSuccessResponse<AdminWhatsAppTestResponse>>(
       '/admin/whatsapp/test',
-      { phone, message }
+      { phone, message },
+      { timeout: 30_000 }
     );
     return res.data.data;
   },

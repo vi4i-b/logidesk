@@ -48,6 +48,9 @@ async function start() {
 
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('unhandledRejection', (reason) => {
+    app.log.error({ err: reason }, 'Unhandled promise rejection (kept alive)');
+  });
 
   try {
     await prisma.$connect();

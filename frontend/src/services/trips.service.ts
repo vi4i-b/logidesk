@@ -66,7 +66,9 @@ export const tripsService = {
 
   async requestDriverLocation(id: string): Promise<RequestLocationResponseData> {
     const res = await apiClient.post<ApiSuccessResponse<RequestLocationResponseData>>(
-      `/trips/${id}/request-location`
+      `/trips/${id}/request-location`,
+      undefined,
+      { timeout: 30_000 }
     );
     return res.data.data;
   },
